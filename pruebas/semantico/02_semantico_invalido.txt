@@ -1,0 +1,16 @@
+program PruebaSemanticaInvalida {
+var edad: int;
+var edad: int;
+
+main {
+edad = true;
+precio = 100;
+
+if 3 {
+    print("Esta condicion no es booleana");
+}
+
+var texto: string;
+texto = 42;
+}
+}
