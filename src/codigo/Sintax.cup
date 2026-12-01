@@ -15,6 +15,9 @@ parser code
     private Symbol anteAnterior;
     private List<ErrorSintactico> errores = new ArrayList<>();
     private final GestorSemantico gestorSemantico = new GestorSemantico();
+    private String nombreFuncionActual;
+    private String nombreParametrosFuncion;
+    private String nombrePrograma = "Programa";
 
     private static class ErrorSintactico {
         int linea;
@@ -40,6 +43,10 @@ parser code
         anteAnterior = anterior;
         anterior = actual;
         actual = super.scan();
+        if (anterior != null && anterior.sym == sym.Function
+                && actual.sym == sym.Identificador) {
+            nombreParametrosFuncion = String.valueOf(actual.value);
+        }
         return actual;
     }
 
@@ -109,42 +116,50 @@ parser code
     }
 
     public void declararVariable(Object nombre, TipoDato tipo, int linea, boolean constante) {
-        
-        String texto = String.valueOf(nombre);
-        if (constante) {
-            gestorSemantico.declararConstante(texto, tipo, linea);
-        } else {
-            gestorSemantico.declarar(texto, "variable", tipo, linea);
-        }
-
+        declararVariable(nombre, tipo, linea, constante, null);
     }
 
-    public void declararConstante(Object nombre, TipoDato tipo, int linea) {
-        
-        gestorSemantico.declararConstante(String.valueOf(nombre), tipo, linea);
-    
+    public void declararVariable(Object nombre, TipoDato tipo, int linea,
+            boolean constante, RegistroSemantico inicial) {
+        gestorSemantico.declararVariable(String.valueOf(nombre), tipo, linea,
+                inicial, constante);
     }
 
     public void declararArreglo(Object nombre, TipoDato tipo, int linea) {
-        
         gestorSemantico.declarar(String.valueOf(nombre), "arreglo", TipoDato.ARREGLO, linea);
-    
     }
 
     public void declararParametro(Object nombre, TipoDato tipo, int linea) {
-        
         gestorSemantico.declarar(String.valueOf(nombre), "parametro", tipo, linea);
-    
     }
 
-    public void declararFuncion(Object nombre, int linea) {
-        
-        gestorSemantico.declararGlobal(String.valueOf(nombre), "funcion", TipoDato.DESCONOCIDO, linea);
-    
+    public void iniciarFuncion(Object nombre, int linea,
+            List<RegistroSemantico> parametros) {
+        nombreFuncionActual = String.valueOf(nombre);
+        gestorSemantico.iniciarFuncion(nombreFuncionActual, linea, parametros);
+    }
+
+    public void definirRetornoFuncion(TipoDato tipo) {
+        gestorSemantico.definirRetornoFuncion(tipo);
+    }
+
+    public void finalizarFuncion() {
+        gestorSemantico.finalizarFuncion();
+        nombreFuncionActual = null;
     }
 
     public void entrarAlcance() {
         gestorSemantico.entrarAlcance();
+    }
+
+    public void entrarAlcanceFuncion() {
+        gestorSemantico.entrarAlcance("parametros de " + nombreParametrosFuncion);
+    }
+
+    public void entrarAlcanceBloque() {
+        String ambito = nombreFuncionActual == null ? "principal"
+                : "local de " + nombreFuncionActual;
+        gestorSemantico.entrarAlcance(ambito);
     }
 
     public void salirAlcance() {
@@ -152,40 +167,93 @@ parser code
     }
 
     public RegistroSemantico resolverDestino(Object nombre, int linea) {
-        return gestorSemantico.resolver(String.valueOf(nombre), linea);
+        RegistroSemantico registro = gestorSemantico.recuerdaVariable(
+                String.valueOf(nombre), linea);
+        gestorSemantico.getPila().desapilar();
+        return registro;
     }
 
     public void validarAsignacion(RegistroSemantico destino, RegistroSemantico expresion, int linea) {
-        gestorSemantico.validarAsignacion(destino, expresion, linea);
+        gestorSemantico.emitirAsignacion(destino, expresion, linea);
     }
 
     public void validarCondicion(RegistroSemantico condicion, int linea) {
-       
-        if (!condicion.esBooleano()) {
-            gestorSemantico.agregarError(linea, "la condicion debe ser una expresion booleana");
-        }
-
+        gestorSemantico.validarCondicion(condicion, linea);
     }
 
-    public RegistroSemantico resolverLlamada(Object nombre, int linea) {
-        
-        Simbolo simbolo = gestorSemantico.getTabla().buscar(String.valueOf(nombre));
-        
-        if (simbolo == null) {
-            gestorSemantico.agregarError(linea, "la funcion '" + nombre + "' no ha sido declarada");
-            return new RegistroSemantico(TipoDato.DESCONOCIDO, String.valueOf(nombre));
-        }
-
-        if (!"funcion".equals(simbolo.getCategoria())) {
-            gestorSemantico.agregarError(linea, "'" + nombre + "' no es una funcion");
-            return new RegistroSemantico(TipoDato.DESCONOCIDO, String.valueOf(nombre));
-        }
-
-        return new RegistroSemantico(simbolo.getTipo(), String.valueOf(nombre));
+    public RegistroSemantico resolverLlamada(Object nombre, int linea,
+            List<RegistroSemantico> argumentos) {
+        return gestorSemantico.resolverLlamada(String.valueOf(nombre), linea, argumentos);
     }
 
-    public TipoDato operar(TipoDato izquierdo, TipoDato derecho, String operador, int linea) {
-        return gestorSemantico.operar(izquierdo, derecho, operador, linea);
+    public RegistroSemantico evalBinary(RegistroSemantico izquierdo,
+            RegistroSemantico derecho, String operador, int linea) {
+        gestorSemantico.empilar(izquierdo);
+        gestorSemantico.empilar(derecho);
+        derecho = gestorSemantico.getPila().desapilar();
+        izquierdo = gestorSemantico.getPila().desapilar();
+        gestorSemantico.recuerdaOperador(operador);
+        gestorSemantico.getPila().desapilar();
+        return gestorSemantico.evalBinary(izquierdo, derecho, operador, linea);
+    }
+
+    public RegistroSemantico recuerdaConstante(TipoDato tipo, Object lexema) {
+        RegistroSemantico registro = gestorSemantico.constante(tipo, String.valueOf(lexema));
+        gestorSemantico.empilar(registro);
+        return gestorSemantico.getPila().desapilar();
+    }
+
+    public void iniciarPrincipal() {
+        gestorSemantico.iniciarPrincipal();
+    }
+
+    public void startIf() { gestorSemantico.iniciarIf(); }
+    public void testIF(RegistroSemantico condicion) { gestorSemantico.testIf(condicion); }
+    public void startElse() { gestorSemantico.iniciarElse(); }
+    public void endIF() { gestorSemantico.finalizarIf(); }
+    public void startWhile() { gestorSemantico.iniciarWhile(); }
+    public void testWhile(RegistroSemantico condicion) { gestorSemantico.testWhile(condicion); }
+    public void endWhile() { gestorSemantico.finalizarWhile(); }
+    public void startFor() { gestorSemantico.iniciarFor(); }
+    public void Exp1() { gestorSemantico.exp1For(); }
+    public void Exp2(RegistroSemantico condicion) { gestorSemantico.exp2For(condicion); }
+    public void Exp3() { gestorSemantico.exp3For(); }
+    public void endFOR() { gestorSemantico.finalizarFor(); }
+
+    public void validarBreakContinue(boolean continuar, int linea) {
+        gestorSemantico.validarBreakContinue(continuar, linea);
+    }
+
+    public void emitirIncremento(RegistroSemantico destino, boolean incrementar) {
+        gestorSemantico.emitirIncremento(destino, incrementar);
+    }
+
+    public void emitirPrint(List<RegistroSemantico> expresiones) {
+        gestorSemantico.emitirPrint(expresiones);
+    }
+
+    public RegistroSemantico negar(RegistroSemantico expresion, int linea) {
+        return gestorSemantico.negar(expresion, linea);
+    }
+
+    public RegistroSemantico negarNumero(RegistroSemantico expresion, int linea) {
+        return gestorSemantico.negarNumero(expresion, linea);
+    }
+
+    public String getTablaSimbolosTexto() {
+        return gestorSemantico.getTablaSimbolosTexto();
+    }
+
+    public String getCodigoGenerado() {
+        return gestorSemantico.getCodigoGenerado();
+    }
+
+    public String getNombrePrograma() {
+        return nombrePrograma;
+    }
+
+    public void setNombrePrograma(Object nombre) {
+        nombrePrograma = String.valueOf(nombre);
     }
 
     public void verificarCondicion(String tipo, int linea){
@@ -319,13 +387,16 @@ Resta, Doble_Igual, Igual, Mayor_Igual,  Mayor, Menor_Igual, Menor, Diferente, M
 terminal MENOS_UNARIO;
 
 non terminal PROGRAMA, DECLARACIONES_GLOBALES, DECLARACION, TAMANO_ARREGLO, FUNCIONES, FUNCION,
- TIPO_RETORNO, PARAMETROS, LISTA_PARAMETROS, PARAMETRO, BLOQUE_MAIN, BLOQUE, INSTRUCCIONES, INSTRUCCION,
- PUNTO_COMA, ASIGNACION, INCREMENTO, ARGUMENTOS, LISTA_EXPRESIONES, ESTRUCTURA_IF,
- PARTE_ELSE, ESTRUCTURA_WHILE, ESTRUCTURA_FOR, INICIALIZACION_FOR, ACTUALIZACION_FOR, CONDICION,
+ BLOQUE_MAIN, BLOQUE, INSTRUCCIONES, INSTRUCCION,
+ PUNTO_COMA, ASIGNACION, INCREMENTO, ESTRUCTURA_IF,
+ PARTE_ELSE, ESTRUCTURA_WHILE, ESTRUCTURA_FOR, INICIALIZACION_FOR, ACTUALIZACION_FOR,
  APERTURA_BLOQUE, APERTURA_PARAMETROS;
 
-non terminal TipoDato TIPO;
-non terminal RegistroSemantico DESTINO, EXPRESION, VALOR, LLAMADA;
+non terminal TipoDato TIPO, TIPO_RETORNO;
+non terminal RegistroSemantico DESTINO, EXPRESION, VALOR, LLAMADA, CONDICION;
+non terminal RegistroSemantico CABECERA_FUNCION, CONDICION_FOR;
+non terminal java.util.List PARAMETROS, LISTA_PARAMETROS, ARGUMENTOS, LISTA_EXPRESIONES;
+non terminal RegistroSemantico PARAMETRO;
 
 precedence left Or;
 precedence left And;
@@ -338,7 +409,8 @@ precedence right MENOS_UNARIO;
 
 start with PROGRAMA;
 
-PROGRAMA ::= Program Identificador Corchete_A DECLARACIONES_GLOBALES FUNCIONES BLOQUE_MAIN Corchete_B
+PROGRAMA ::= Program Identificador:id {: parser.setNombrePrograma(id); :}
+        Corchete_A DECLARACIONES_GLOBALES FUNCIONES BLOQUE_MAIN Corchete_B
     | Program error Corchete_A DECLARACIONES_GLOBALES FUNCIONES BLOQUE_MAIN Corchete_B
 ;
 
@@ -350,24 +422,12 @@ DECLARACION ::= Var Identificador:id Dos_Puntos TIPO:t PUNTO_COMA
     {: parser.declararVariable(id, t, idleft, false); :}
     | Var Identificador:id Dos_Puntos TIPO:t Igual EXPRESION:e PUNTO_COMA
     {:
-        parser.declararVariable(id, t, idleft, false);
-        parser.validarAsignacion(
-            new RegistroSemantico(t, String.valueOf(id)),
-            e,
-            idleft
-        );
+        parser.declararVariable(id, t, idleft, false, e);
     :}
     | Var Identificador:id Dos_Puntos Array ParentesisC_A TIPO:t Coma TAMANO_ARREGLO ParentesisC_B PUNTO_COMA
     {: parser.declararArreglo(id, t, idleft); :}
     | Const Identificador:id Dos_Puntos TIPO:t Igual EXPRESION:e PUNTO_COMA
-    {:
-        parser.declararConstante(id, t, idleft);
-        parser.validarAsignacion(
-            new RegistroSemantico(t, String.valueOf(id)),
-            e,
-            idleft
-        );
-    :}
+    {: parser.declararVariable(id, t, idleft, true, e); :}
 ;
 TIPO ::= Int {: RESULT = TipoDato.ENTERO; :}
     | Float {: RESULT = TipoDato.FLOTANTE; :}
@@ -380,39 +440,49 @@ TAMANO_ARREGLO ::= Literales_Numeros | Literales_Octales | Literales_Hexadecimal
 FUNCIONES ::= FUNCIONES FUNCION
     |
 ;
-FUNCION ::= Function Identificador:id APERTURA_PARAMETROS PARAMETROS Parentesis_B Dos_Puntos TIPO_RETORNO BLOQUE
+FUNCION ::= CABECERA_FUNCION Parentesis_B Dos_Puntos TIPO_RETORNO:t
+    {: parser.definirRetornoFuncion(t); :} BLOQUE
     {:
-        parser.declararFuncion(id, idleft);
-        parser.salirAlcance();
+        parser.finalizarFuncion();
     :}
-    | Function Identificador:id APERTURA_PARAMETROS PARAMETROS Parentesis_B Dos_Puntos TIPO_RETORNO error INSTRUCCIONES Corchete_B
+    | CABECERA_FUNCION Parentesis_B Dos_Puntos TIPO_RETORNO:t
+        {: parser.definirRetornoFuncion(t); :} error INSTRUCCIONES Corchete_B
     {:
-        parser.declararFuncion(id, idleft);
-        parser.salirAlcance();
+        parser.finalizarFuncion();
     :}
     | Function error BLOQUE
 ;
+CABECERA_FUNCION ::= Function Identificador:id APERTURA_PARAMETROS PARAMETROS:params
+    {:
+        parser.iniciarFuncion(id, idleft, params);
+        RESULT = new RegistroSemantico(TipoDato.DESCONOCIDO, String.valueOf(id));
+    :}
+;
 APERTURA_PARAMETROS ::= Parentesis_A
-    {: parser.entrarAlcance(); :}
+    {: parser.entrarAlcanceFuncion(); :}
 ;
 TIPO_RETORNO ::= TIPO:t {: RESULT = t; :}
     | Void {: RESULT = TipoDato.VOID; :}
 ;
-PARAMETROS ::= LISTA_PARAMETROS
-    |
+PARAMETROS ::= LISTA_PARAMETROS:lista {: RESULT = lista; :}
+    | {: RESULT = new java.util.ArrayList(); :}
 ;
-LISTA_PARAMETROS ::= LISTA_PARAMETROS Coma PARAMETRO
-    | PARAMETRO
+LISTA_PARAMETROS ::= LISTA_PARAMETROS:lista Coma PARAMETRO:parametro
+    {: lista.add(parametro); RESULT = lista; :}
+    | PARAMETRO:parametro {: RESULT = new java.util.ArrayList(); RESULT.add(parametro); :}
 ;
 PARAMETRO ::= Identificador:id Dos_Puntos TIPO:t
-    {: parser.declararParametro(id, t, idleft); :}
+    {:
+        parser.declararParametro(id, t, idleft);
+        RESULT = new RegistroSemantico(t, String.valueOf(id));
+    :}
 ;
 
-BLOQUE_MAIN ::= Main BLOQUE
-    | Main error INSTRUCCIONES Corchete_B
+BLOQUE_MAIN ::= Main {: parser.iniciarPrincipal(); :} BLOQUE
+    | Main {: parser.iniciarPrincipal(); :} error INSTRUCCIONES Corchete_B
 ;
 APERTURA_BLOQUE ::= Corchete_A
-    {: parser.entrarAlcance(); :}
+    {: parser.entrarAlcanceBloque(); :}
 ;
 
 BLOQUE ::= APERTURA_BLOQUE INSTRUCCIONES Corchete_B
@@ -428,11 +498,12 @@ INSTRUCCION ::= DECLARACION
     | ASIGNACION PUNTO_COMA
     | INCREMENTO PUNTO_COMA
     | LLAMADA PUNTO_COMA
-    | Print Parentesis_A LISTA_EXPRESIONES Parentesis_B PUNTO_COMA
+    | Print Parentesis_A LISTA_EXPRESIONES:args Parentesis_B PUNTO_COMA
+    {: parser.emitirPrint(args); :}
     | Read Parentesis_A Parentesis_B PUNTO_COMA
     | Read Parentesis_A DESTINO Parentesis_B PUNTO_COMA
-    | Break PUNTO_COMA
-    | Continue PUNTO_COMA
+    | Break:b {: parser.validarBreakContinue(false, bleft); :} PUNTO_COMA
+    | Continue:c {: parser.validarBreakContinue(true, cleft); :} PUNTO_COMA
     | Return PUNTO_COMA
     | Return EXPRESION PUNTO_COMA
     | ESTRUCTURA_IF
@@ -454,45 +525,49 @@ DESTINO ::= Identificador:id
 ASIGNACION ::= DESTINO:d Igual EXPRESION:e
     {: parser.validarAsignacion(d, e, dleft); :}
 ;
-INCREMENTO ::= DESTINO Doble_Suma
-    | DESTINO Doble_Resta
+INCREMENTO ::= DESTINO:d Doble_Suma
+    {: parser.emitirIncremento(d, true); :}
+    | DESTINO:d Doble_Resta {: parser.emitirIncremento(d, false); :}
 ;
-LLAMADA ::= Identificador:id Parentesis_A ARGUMENTOS Parentesis_B
-    {: RESULT = parser.resolverLlamada(id, idleft); :}
+LLAMADA ::= Identificador:id Parentesis_A ARGUMENTOS:args Parentesis_B
+    {: RESULT = parser.resolverLlamada(id, idleft, args); :}
 ;
-ARGUMENTOS ::= LISTA_EXPRESIONES
-    |
+ARGUMENTOS ::= LISTA_EXPRESIONES:args {: RESULT = args; :}
+    | {: RESULT = new java.util.ArrayList(); :}
 ;
-LISTA_EXPRESIONES ::= LISTA_EXPRESIONES Coma EXPRESION
-    | EXPRESION
+LISTA_EXPRESIONES ::= LISTA_EXPRESIONES:lista Coma EXPRESION:e
+    {: lista.add(e); RESULT = lista; :}
+    | EXPRESION:e {: RESULT = new java.util.ArrayList(); RESULT.add(e); :}
 ;
 
-ESTRUCTURA_IF ::= If CONDICION BLOQUE PARTE_ELSE
+ESTRUCTURA_IF ::= If CONDICION:e
+        {: parser.startIf(); parser.testIF(e); :} BLOQUE PARTE_ELSE
+        {: parser.endIF(); :}
     | If CONDICION error INSTRUCCIONES Corchete_B PARTE_ELSE
     | If error BLOQUE PARTE_ELSE
 ;
-PARTE_ELSE ::= Else BLOQUE
-    | Else ESTRUCTURA_IF
-    | Else error INSTRUCCION
-    |
+PARTE_ELSE ::= Else {: parser.startElse(); :} BLOQUE
+    | Else {: parser.startElse(); :} ESTRUCTURA_IF
+    | Else {: parser.startElse(); :} error INSTRUCCION
+    | {: parser.startElse(); :}
 ;
-ESTRUCTURA_WHILE ::= While CONDICION BLOQUE
+ESTRUCTURA_WHILE ::= While CONDICION:e
+        {: parser.startWhile(); parser.testWhile(e); :} BLOQUE
+        {: parser.endWhile(); :}
     | While CONDICION error INSTRUCCIONES Corchete_B
     | While error BLOQUE
 ;
-ESTRUCTURA_FOR ::= For INICIALIZACION_FOR Punto_Coma CONDICION Punto_Coma ACTUALIZACION_FOR BLOQUE
-    | For INICIALIZACION_FOR Punto_Coma CONDICION Punto_Coma ACTUALIZACION_FOR error INSTRUCCIONES Corchete_B
+ESTRUCTURA_FOR ::= For INICIALIZACION_FOR Punto_Coma CONDICION_FOR:e
+        Punto_Coma ACTUALIZACION_FOR
+        {: parser.Exp3(); :} BLOQUE
+        {: parser.endFOR(); :}
+    | For INICIALIZACION_FOR Punto_Coma CONDICION_FOR Punto_Coma ACTUALIZACION_FOR error INSTRUCCIONES Corchete_B
     | For error BLOQUE
 ;
 INICIALIZACION_FOR ::= ASIGNACION
     | Var Identificador:id Dos_Puntos TIPO:t Igual EXPRESION:e
     {:
-        parser.declararVariable(id, t, idleft, false);
-        parser.validarAsignacion(
-            new RegistroSemantico(t, String.valueOf(id)),
-            e,
-            idleft
-        );
+        parser.declararVariable(id, t, idleft, false, e);
     :}
 ;
 ACTUALIZACION_FOR ::= ASIGNACION
@@ -500,49 +575,57 @@ ACTUALIZACION_FOR ::= ASIGNACION
 ;
 
 CONDICION ::= EXPRESION:e
-    {: parser.validarCondicion(e, eleft); :}
+    {: parser.validarCondicion(e, eleft); RESULT = e; :}
+;
+CONDICION_FOR ::= CONDICION:e
+    {:
+        parser.startFor();
+        parser.Exp1();
+        parser.Exp2(e);
+        RESULT = e;
+    :}
 ;
 
 EXPRESION ::= EXPRESION:a Or EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "or", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "or", aleft); :}
     | EXPRESION:a And EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "and", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "and", aleft); :}
     | Not EXPRESION:e
-    {: RESULT = new RegistroSemantico(e.getTipo() == TipoDato.BOOLEANO ? TipoDato.BOOLEANO : TipoDato.DESCONOCIDO, "temporal"); :}
+    {: RESULT = parser.negar(e, eleft); :}
     | EXPRESION:a Doble_Igual EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "==", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "==", aleft); :}
     | EXPRESION:a Diferente EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "!=", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "!=", aleft); :}
     | EXPRESION:a Menor EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "<", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "<", aleft); :}
     | EXPRESION:a Mayor EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), ">", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, ">", aleft); :}
     | EXPRESION:a Menor_Igual EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "<=", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "<=", aleft); :}
     | EXPRESION:a Mayor_Igual EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), ">=", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, ">=", aleft); :}
     | EXPRESION:a Suma EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "+", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "+", aleft); :}
     | EXPRESION:a Resta EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "-", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "-", aleft); :}
     | EXPRESION:a Multiplicacion EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "*", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "*", aleft); :}
     | EXPRESION:a Division EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "/", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "/", aleft); :}
     | EXPRESION:a Porcentaje EXPRESION:b
-    {: RESULT = new RegistroSemantico(parser.operar(a.getTipo(), b.getTipo(), "%", aleft), "temporal"); :}
+    {: RESULT = parser.evalBinary(a, b, "%", aleft); :}
     | Resta EXPRESION:e
-    {: RESULT = new RegistroSemantico(e.getTipo() == TipoDato.ENTERO || e.getTipo() == TipoDato.FLOTANTE ? e.getTipo() : TipoDato.DESCONOCIDO, "temporal"); :} %prec MENOS_UNARIO
+    {: RESULT = parser.negarNumero(e, eleft); :} %prec MENOS_UNARIO
     | Parentesis_A EXPRESION:e Parentesis_B {: RESULT = e; :}
     | VALOR:v {: RESULT = v; :}
 ;
-VALOR ::= Literales_Numeros:n {: RESULT = new RegistroSemantico(TipoDato.ENTERO, String.valueOf(n)); :}
-    | Literales_Flotantes:n {: RESULT = new RegistroSemantico(TipoDato.FLOTANTE, String.valueOf(n)); :}
-    | Literales_Octales:n {: RESULT = new RegistroSemantico(TipoDato.ENTERO, String.valueOf(n)); :}
-    | Literales_Hexadecimales:n {: RESULT = new RegistroSemantico(TipoDato.ENTERO, String.valueOf(n)); :}
-    | Literales_String:n {: RESULT = new RegistroSemantico(TipoDato.CADENA, String.valueOf(n)); :}
-    | True {: RESULT = new RegistroSemantico(TipoDato.BOOLEANO, "true"); :}
-    | False {: RESULT = new RegistroSemantico(TipoDato.BOOLEANO, "false"); :}
+VALOR ::= Literales_Numeros:n {: RESULT = parser.recuerdaConstante(TipoDato.ENTERO, n); :}
+    | Literales_Flotantes:n {: RESULT = parser.recuerdaConstante(TipoDato.FLOTANTE, n); :}
+    | Literales_Octales:n {: RESULT = parser.recuerdaConstante(TipoDato.ENTERO, n); :}
+    | Literales_Hexadecimales:n {: RESULT = parser.recuerdaConstante(TipoDato.ENTERO, n); :}
+    | Literales_String:n {: RESULT = parser.recuerdaConstante(TipoDato.CADENA, n); :}
+    | True {: RESULT = parser.recuerdaConstante(TipoDato.BOOLEANO, "true"); :}
+    | False {: RESULT = parser.recuerdaConstante(TipoDato.BOOLEANO, "false"); :}
     | DESTINO:d {: RESULT = d; :}
     | LLAMADA:l {: RESULT = l; :}
 ;

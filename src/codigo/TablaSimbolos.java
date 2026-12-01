@@ -1,27 +1,40 @@
 package codigo;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class TablaSimbolos {
 
     private final Deque<Map<String, Simbolo>> alcances = new ArrayDeque<>();
+    private final Deque<String> nombresAlcance = new ArrayDeque<>();
+    private final List<Simbolo> simbolos = new ArrayList<>();
 
     public void iniciar() {
         alcances.clear();
-        entrarAlcance();
+        nombresAlcance.clear();
+        simbolos.clear();
+        entrarAlcance("global");
     }
 
     public void entrarAlcance() {
+        entrarAlcance("local");
+    }
+
+    public void entrarAlcance(String nombre) {
         alcances.push(new HashMap<>());
+        nombresAlcance.push(nombre);
     }
 
     public void salirAlcance() {
 
         if (alcances.size() > 1) {
             alcances.pop();
+            nombresAlcance.pop();
         }
         
     }
@@ -38,6 +51,7 @@ public class TablaSimbolos {
         }
 
         alcanceActual.put(simbolo.getNombre(), simbolo);
+        simbolos.add(simbolo);
         return true;
 
     }
@@ -54,6 +68,7 @@ public class TablaSimbolos {
         }
 
         global.put(simbolo.getNombre(), simbolo);
+        simbolos.add(simbolo);
         return true;
 
     }
@@ -81,7 +96,19 @@ public class TablaSimbolos {
 
     }
 
+    public Simbolo buscarGlobal(String nombre) {
+        return alcances.isEmpty() ? null : alcances.peekLast().get(nombre);
+    }
+
     public boolean estaEnAlcanceGlobal() {
         return alcances.size() == 1;
+    }
+
+    public String getAmbitoActual() {
+        return nombresAlcance.isEmpty() ? "global" : nombresAlcance.peek();
+    }
+
+    public List<Simbolo> getSimbolos() {
+        return Collections.unmodifiableList(new ArrayList<>(simbolos));
     }
 }
