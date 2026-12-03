@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java_cup.runtime.Symbol;
+
 
 
 /**
@@ -25,12 +25,33 @@ import java_cup.runtime.Symbol;
 public class FrmPrincipal extends javax.swing.JFrame {
 
     private static final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(FrmPrincipal.class.getName());
+    private javax.swing.JTextArea txtTablaSimbolos;
+    //private File archivoFuente = null;
 
     /**
      * Creates new form FrmPrincipal
      */
     public FrmPrincipal() {
+
         initComponents();
+
+        //Seccion de la tabla de simbolos
+
+        txtTablaSimbolos = new javax.swing.JTextArea();
+        txtTablaSimbolos.setEditable(false);
+        txtTablaSimbolos.setBackground(new java.awt.Color(22, 27, 34));
+        txtTablaSimbolos.setForeground(new java.awt.Color(201, 209, 217));
+        //txtTablaSimbolos.setFont(new java.awt.Font("Consolas", 0, 14));
+        txtTablaSimbolos.setLineWrap(false); //Para que se vea ordenado entre columnas
+
+        javax.swing.JScrollPane scrollPane2 = new javax.swing.JScrollPane(txtResultadoSintactico);
+        javax.swing.JScrollPane scrollPane3 = new javax.swing.JScrollPane(txtTablaSimbolos);
+
+        jPanel3.add(scrollPane2);
+        jPanel3.add(scrollPane3);
+        jPanel3.setLayout(new java.awt.GridLayout(2, 1, 0, 10));
+        jPanel3.setPreferredSize(new java.awt.Dimension(860,560));
+
 
         //Para agregar el scroll pane a la ventana
         java.awt.Container panelOriginal = getContentPane();
@@ -46,12 +67,10 @@ public class FrmPrincipal extends javax.swing.JFrame {
         jScrollPane1.setRowHeaderView(new NumerosDeLinea(txtEntrada));
         txtResultadoLexico.setLineWrap(false);
         this.setLocationRelativeTo(null);
+
     }
 
     
-    private void analizarLexico(){
-        
-    }
     /**
      * This method is called from within the constructor to initialize the form.
      * WARNING: Do NOT modify this code. The content of this method is always
@@ -164,7 +183,7 @@ public class FrmPrincipal extends javax.swing.JFrame {
         );
 
         jLabel4.setFont(new java.awt.Font("Segoe UI", 1, 18)); // NOI18N
-        jLabel4.setText("Analizador Sintactico");
+        jLabel4.setText("Analizador Sintactico y Semantico");
 
         txtResultadoSintactico.setEditable(false);
         txtResultadoSintactico.setBackground(new java.awt.Color(22, 27, 34));
@@ -344,6 +363,7 @@ public class FrmPrincipal extends javax.swing.JFrame {
         try {
            String ST = new String(Files.readAllBytes(archivo.toPath()));
            txtEntrada.setText(ST);
+           //archivoFuente = archivo;
             
         } catch (IOException ex) {
             Logger.getLogger(FrmPrincipal.class.getName()).log(Level.SEVERE, null, ex);
@@ -378,6 +398,34 @@ public class FrmPrincipal extends javax.swing.JFrame {
         resultado.append("\n=== Errores sintacticos ===\n");
         agregarLista(resultado, s.getErroresSintacticos());
         txtResultadoSintactico.setText(resultado.toString());
+
+        //Seccion de la tabla de simbolos y creacion de archivo
+
+        //txtTablaSimbolos.setText(acomodarSimbolos(s.getTablaSimbolos().toString()));
+
+        //Verifica que no hayan errores antes de crear el archivo
+        if(lexer.erroresLexicos.isEmpty() && s.getErroresSintacticos().isEmpty()){
+            //&& s.getErroresSemanticos().isEmpty()
+
+            //s.getTablaSimbolos().crearArchivo();
+
+            //Si no se ha cargado un archivo, se crea uno nuevo con el nombre del programa
+            //File fuente = archivoFuente != null ? archivoFuente : new File(s.getNombrePrograma() + ".novax");
+
+            //try {
+
+                //Path salida = new GenerarArchivo().generarArchivo(fuente, s.getCodigoGenerado());
+                //txtResultadoSintactico.append("\nTraduccion generada: " + salida.toAbsolutePath() + "\n");
+
+            //} catch (IOException | IllegalArgumentException e) {
+
+            //    logger.log(Level.SEVERE, "No se pudo crear el archivo de traduccion", e);
+            //    txtResultadoSintactico.append("\nError al generar la traduccion: " + e.getMessage() + "\n");
+
+            //}
+
+        }
+
     }//GEN-LAST:event_btnAnalizarSintacticoActionPerformed
 
     private void jButton1ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jButton1ActionPerformed
@@ -398,6 +446,79 @@ public class FrmPrincipal extends javax.swing.JFrame {
                 resultado.append(error).append("\n");
             }
         }
+    }
+
+    //Funcion que acomoda los simbolos de la tabla para mejor legibilidad
+    private String acomodarSimbolos(String tabla) {
+
+        String[] filas = tabla.split("\\R");
+        List<String[]> celdasPorFila = new ArrayList<>();
+        int columnas = 0;
+
+        for (String fila : filas) {
+            String[] celdas = fila.split("\\s*\\|\\s*", -1);
+            celdasPorFila.add(celdas);
+            columnas = Math.max(columnas, celdas.length);
+        }
+
+        int[] anchos = new int[columnas];
+        for (String[] celdas : celdasPorFila) {
+
+            for (int columna = 0; columna < celdas.length; columna++) {
+                anchos[columna] = Math.max(anchos[columna], celdas[columna].length());
+            }
+            
+        }
+
+        StringBuilder resultado = new StringBuilder();
+        for (int fila = 0; fila < celdasPorFila.size(); fila++) {
+            if (fila == 1) {
+                for (int columna = 0; columna < columnas; columna++) {
+                    //if (columna > 0) {
+                    //    resultado.append("-+-");
+                    //}
+                    resultado.append(repetirCaracter('-', anchos[columna]));
+                }
+                resultado.append('\n');
+            }
+
+            String[] celdas = celdasPorFila.get(fila);
+            for (int columna = 0; columna < columnas; columna++) {
+
+                if (columna > 0) {
+                    resultado.append(" | ");
+                }
+
+                String valor = columna < celdas.length ? celdas[columna] : "";
+                resultado.append(valor);
+
+                if (columna < columnas - 1) {
+
+                    resultado.append(repetirCaracter(' ', anchos[columna] - valor.length()));
+
+                }
+
+            }
+
+            if (fila < celdasPorFila.size() - 1) {
+                resultado.append('\n');
+            }
+
+        }
+        return resultado.toString();
+    }
+
+    //Repite el caracter para crear la tabla
+    private String repetirCaracter(char caracter, int cantidad) {
+
+        StringBuilder resultado = new StringBuilder(cantidad);
+
+        for (int i = 0; i < cantidad; i++) {
+            resultado.append(caracter);
+        }
+
+        return resultado.toString();
+
     }
 
     private boolean esError(Tokens tipo) {
