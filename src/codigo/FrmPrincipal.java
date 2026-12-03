@@ -377,8 +377,6 @@ public class FrmPrincipal extends javax.swing.JFrame {
         agregarLista(resultado, lexer.erroresLexicos);
         resultado.append("\n=== Errores sintacticos ===\n");
         agregarLista(resultado, s.getErroresSintacticos());
-        resultado.append("\n=== Errores semanticos ===\n");
-        agregarLista(resultado, s.getErroresSemanticos());
         txtResultadoSintactico.setText(resultado.toString());
     }//GEN-LAST:event_btnAnalizarSintacticoActionPerformed
 
