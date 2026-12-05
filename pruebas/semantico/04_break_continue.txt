@@ -1,0 +1,25 @@
+program D {
+  function f(): void {
+    break;
+    while true {
+      if true { break; }
+      continue;
+    }
+    continue;
+  }
+  main {
+    var i: int = 0;
+    break;
+    continue;
+    while i < 3 {
+      i++;
+      if i == 1 { continue; }
+      for var j: int = 0; j < 2; j++ {
+        if j == 1 { break; }
+        continue;
+      }
+      break;
+    }
+    if i > 0 { break; } else { continue; }
+  }
+}

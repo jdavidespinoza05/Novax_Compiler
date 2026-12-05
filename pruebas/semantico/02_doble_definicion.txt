@@ -1,0 +1,29 @@
+program B {
+  var x: int;
+  var x: float;
+  const x: int = 3;
+  function x(): void { }
+  function f(a: int, a: bool): int {
+    var a: int;
+    var b: int;
+    if true {
+      var b: float;
+    }
+    return 0;
+  }
+  function f(): void { }
+  main {
+    var x: bool;
+    var y: int;
+    var y: int;
+    if true {
+      var y: string;
+      var z: int;
+    }
+    if true {
+      var z: int;
+    }
+    for var i: int = 0; i < 2; i++ { }
+    for var i: int = 0; i < 2; i++ { }
+  }
+}

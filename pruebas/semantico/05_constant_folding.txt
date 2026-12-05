@@ -1,0 +1,19 @@
+program E {
+  const A: int = 2 + 3 * 4;
+  const B: int = (A - 4) / 2;
+  const PI: float = 3.5 * 2;
+  const MAYOR: bool = A > B and not false;
+  var arr: array[int, B];
+  main {
+    var x: int = A * 2 + B;
+
+
+
+    var f: float = 1 + 2.5;
+    var c: bool = 3 == 3 or 1 > 2;
+    var s: bool = "a" == "a";
+    if 2 > 3 { print("nunca"); }
+    while false { print("nunca"); }
+    print(A, B, PI, MAYOR, -A, x, f, c, s);
+  }
+}

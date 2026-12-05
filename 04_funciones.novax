@@ -1,0 +1,59 @@
+// Pruebas sintácticas de declaración de funciones
+program PruebaFunciones {
+    // CORRECTO
+    function constante(): int {
+        return 10;
+    }
+    function calcular(a: int, b: float, activo: bool): float {
+        if activo {
+            return a + b;
+        } else {
+            return b;
+        }
+    }
+    function mostrar(texto: string): void {
+        print(texto);
+    }
+
+    // ERROR F1: falta nombre de función
+    function (): int {
+        return 1;
+    }
+    // ERROR F2: falta tipo de retorno
+    function convertir(valor: int) {
+        return valor;
+    }
+    // ERROR F3: falta tipo del parámetro
+    function duplicar(valor): int {
+        return valor * 2;
+    }
+    // ERROR F4: falta coma entre parámetros
+    function mezclar(a: int b: int): int {
+        return a + b;
+    }
+    // ERROR F5: lista de parámetros mal cerrada
+    function incompleta(a: int: int {
+        return a;
+    }
+    // ERROR F6: falta cuerpo de función
+    function sinCuerpo(a: int): int;
+
+    main {
+        var resultado: int = constante();
+        
+
+ 	read;  //se espera error
+    	read();
+    	read(X);
+    	read(x++); //se espera error
+
+    	print(213+ 518);
+    	print(C);
+    	print(C, 123, "Hola");
+    	print( );     //se espera error
+    	print ;       //se espera error
+
+	mostrar("Prueba de funciones");
+        print(resultado);
+    }
+}

@@ -1,0 +1,11 @@
+1 2 3 4 5 6
+10
+1
+2
+Canci¢n ¤and£: ¨qu‚ tal? 'comillas' $ d¢lar
+eco ok true
+2.50 5.00 50.25
+14
+4
+Esta es una cadena bastante larga para revisar que se parta en varias lineas db sin problemas, 1234567890
+7

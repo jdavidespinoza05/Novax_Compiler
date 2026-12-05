@@ -1,0 +1,22 @@
+program Lectura {
+  main {
+    var n: int;
+    var f: float;
+    var nombre: string;
+    var b: bool;
+    print("Ingrese un numero:");
+    read(n);
+    print("Ingrese un real:");
+    read(f);
+    print("Ingrese su nombre:");
+    read(nombre);
+    print("Ingrese true o false:");
+    read(b);
+    print("n * 2 =", n * 2);
+    print("f + 1 =", f + 1);
+    print("Hola", nombre);
+    print("b es", b, not b);
+    read();
+    print("listo");
+  }
+}

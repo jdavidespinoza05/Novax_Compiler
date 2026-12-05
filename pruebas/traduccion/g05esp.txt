@@ -1,0 +1,13 @@
+120 5040
+55
+81.83
+Hola Ana
+Hola Ana
+Hola Luis
+3
+true false
+5
+0 par
+1 impar
+2 par
+3 impar

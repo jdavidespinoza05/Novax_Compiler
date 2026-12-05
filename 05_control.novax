@@ -1,0 +1,59 @@
+// Pruebas sintácticas de if, while y for
+program PruebaControl {
+
+    main {
+        var i: int = 0;
+        var suma: int = 0;
+        var activo: bool = true;
+
+        // CORRECTO
+        if i == 0 {
+            suma = suma + 1;
+        } else {
+            suma = suma + 2;
+        }
+        if (i < 10) and activo {
+            print(i);
+        }
+        while i < 3 {
+            i = i + 1;
+        }
+        for i = 0; i < 5; i = i + 1 {
+            suma = suma + i;
+        }
+
+        // ERROR C1: condición faltante
+        if {
+            print("Condicion faltante");
+        }
+        // ERROR C2: falta bloque de apertura después de condición
+        if suma > 0
+            print(suma);
+        }
+        // ERROR C3: condición faltante en while
+        while {
+            i = i + 1;
+        }
+        // ERROR C4: falta ';' en cabecera for
+        for i = 0 i < 5; i = i + 1 {
+            print(i);
+        }
+        // ERROR C5: falta expresión de actualización
+        for i = 0; i < 5; {
+            print(i);
+        }
+        // ERROR C6: falta bloque del for
+        for i = 0; i < 2; i = i + 1
+            print(i);
+
+        // CORRECTO: continuación
+        while suma < 20 {
+            suma = suma + 1;
+        }
+        if suma >= 20 {
+            print("Fin");
+        } else {
+            print("Continuar");
+        }
+    }
+}

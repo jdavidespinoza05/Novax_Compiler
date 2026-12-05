@@ -1,0 +1,67 @@
+// Programa de tamaño mediano, correcto léxica y sintácticamente
+program GestionNotas {
+    const CANTIDAD: int = 4;
+    var titulo: string = "Resumen de notas";
+
+    function calcularPromedio(a: float, b: float, c: float, d: float): float {
+        var suma: float;
+        suma = a + b + c + d;
+        return suma / 4.0;
+    }
+
+    function clasificar(nota: float): string {
+        if nota >= 90.0 {
+            return "Excelente";
+        } else {
+            if nota >= 70.0 {
+                return "Aprobado";
+            } else {
+                return "Reprobado";
+            }
+        }
+    }
+
+    function contarAprobados(n0: int, n1: int, n2: int, n3: int): int {
+        var cantidad: int = 0;
+        if n0 >= 70 { cantidad = cantidad + 1; }
+        if n1 >= 70 { cantidad = cantidad + 1; }
+        if n2 >= 70 { cantidad = cantidad + 1; }
+        if n3 >= 70 { cantidad = cantidad + 1; }
+        return cantidad;
+    }
+
+    main {
+        var nota0: int;
+        var nota1: int;
+        var nota2: int;
+        var nota3: int;
+        var promedio: float;
+        var aprobados: int;
+
+        print(titulo);
+        print("Ingrese cuatro notas:");
+        read(nota0);
+        read(nota1);
+        read(nota2);
+        read(nota3);
+
+        promedio = calcularPromedio(nota0, nota1, nota2, nota3);
+        aprobados = contarAprobados(nota0, nota1, nota2, nota3);
+
+        print("Promedio:");
+        print(promedio);
+        print("Aprobados:");
+        print(aprobados);
+        print(clasificar(promedio));
+
+        if aprobados == CANTIDAD {
+            print("Todos aprobaron");
+        } else {
+            print("Hay estudiantes que no aprobaron");
+        }
+
+        for nota0 = 0; nota0 < 3; nota0 = nota0 + 1 {
+            print(nota0);
+        }
+    }
+}

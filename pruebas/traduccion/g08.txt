@@ -1,0 +1,40 @@
+program Control {
+  var g: int = 3;
+  var h: int = g * 2 + 1;
+  main {
+    var nota: int = 75;
+    if nota >= 90 {
+      print("A");
+    } else if nota >= 80 {
+      print("B");
+    } else if nota >= 70 {
+      print("C");
+    } else {
+      print("F");
+    }
+    print(h);
+    var i: int = 0;
+    var j: int;
+    var cuenta: int = 0;
+    while i < 3 {
+      j = 0;
+      while true {
+        if j >= 3 { break; }
+        j++;
+        if j == 2 { continue; }
+        cuenta = cuenta + 1;
+      }
+      i++;
+    }
+    print(cuenta);
+    for var a: int = 0; a < 2; a++ {
+      for var b: int = 0; b < 2; b++ {
+        print(a, b);
+      }
+    }
+    if not (cuenta == 6) or false { print("mal"); } else { print("bien"); }
+    if g < h and h < 10 { print("rango"); }
+    return;
+    print("no se imprime");
+  }
+}

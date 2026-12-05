@@ -1,0 +1,36 @@
+program Bordes {
+  var x: int = 1;
+  var X: int = 2;
+  var ax: int = 3;
+  var mov: int = 4;
+  var loop: int = 5;
+  var end: int = 6;
+  var data: string = "Canción ñandú: ¿qué tal? 'comillas' $ dólar";
+  var base: int = x + X * ax;
+  function doble(n: int): int { return n * 2; }
+  function eco(s: string): string { return s; }
+  function mitad(f: float): float { return f / 2; }
+  function suma3(a: int, b: float, c: int): float { return a + b + c; }
+  main {
+    print(x, X, ax, mov, loop, end);
+    var x: int = 10;
+    print(x);
+    if true {
+      var y: int = 1;
+      print(y);
+    }
+    if true {
+      var y: int = 2;
+      print(y);
+    }
+    print(data);
+    print(eco("eco ok"), eco(data) == data);
+    print(mitad(5), mitad(x), suma3(x, 0.25, doble(doble(x))));
+    print(doble(3) + doble(doble(1)) * 2);
+    var cuenta: int = 0;
+    while doble(cuenta) < 7 { cuenta++; }
+    print(cuenta);
+    print("Esta es una cadena bastante larga para revisar que se parta en varias lineas db sin problemas, 1234567890");
+    print(base);
+  }
+}

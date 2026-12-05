@@ -1,0 +1,39 @@
+program Arreglos {
+  const TAM: int = 5;
+  var datos: array[int, TAM];
+  var notas: array[float, 3];
+  function sumar(n: int): int {
+    var local: array[int, 4];
+    var i: int = 0;
+    var s: int = 0;
+    while i < 4 {
+      local[i] = n * i;
+      i++;
+    }
+    for i = 0; i < 4; i++ {
+      s = s + local[i];
+    }
+    return s;
+  }
+  main {
+    var i: int = 0;
+    while i < TAM {
+      datos[i] = i * i;
+      i++;
+    }
+    print(datos[0], datos[1], datos[2], datos[3], datos[4]);
+    datos[2]++;
+    datos[i - 1]--;
+    print(datos[2], datos[4]);
+    notas[0] = 90.5;
+    notas[1] = 70;
+    notas[2] = notas[0] - notas[1];
+    print(notas[2], notas[1]);
+    notas[1]++;
+    print(notas[1]);
+    print(sumar(3));
+    var copia: array[bool, 2];
+    copia[1] = datos[3] == 9;
+    print(copia[0], copia[1]);
+  }
+}

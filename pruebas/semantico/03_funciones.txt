@@ -1,0 +1,22 @@
+program C {
+  var dato: int;
+  function suma(a: int, b: float): float {
+    return a + b;
+  }
+  function nada(): void { }
+  main {
+    var r: float;
+    r = suma(1, 2.5);
+    r = suma(1);
+    r = suma(1, 2, 3);
+    r = suma(true, "x");
+    r = suma(1, 2);
+    r = resta(1, 2);
+    r = resta(3, 4);
+    dato(5);
+    r = nada();
+    print(nada());
+    r = suma + 1;
+    nada();
+  }
+}

@@ -1,0 +1,46 @@
+program Funciones {
+  var total: int = 0;
+  function factorial(n: int): int {
+    if n <= 1 {
+      return 1;
+    }
+    return n * factorial(n - 1);
+  }
+  function fib(n: int): int {
+    if n < 2 { return n; }
+    return fib(n - 1) + fib(n - 2);
+  }
+  function promedio(a: float, b: float, c: float): float {
+    return (a + b + c) / 3;
+  }
+  function saludar(nombre: string, veces: int): void {
+    var i: int = 0;
+    while i < veces {
+      print("Hola", nombre);
+      i++;
+    }
+    total = total + veces;
+  }
+  function esPar(x: int): bool {
+    return x % 2 == 0;
+  }
+  function maximo(a: int, b: int): int {
+    var m: int;
+    if a > b { m = a; } else { m = b; }
+    return m;
+  }
+  main {
+    print(factorial(5), factorial(7));
+    print(fib(10));
+    print(promedio(70, 85.5, 90));
+    saludar("Ana", 2);
+    saludar("Luis", 1);
+    print(total);
+    print(esPar(4), esPar(7));
+    print(maximo(3, 9) + maximo(-2, -8) * 2);
+    var k: int = 0;
+    for k = 0; k < 4; k++ {
+      if esPar(k) { print(k, "par"); } else { print(k, "impar"); }
+    }
+  }
+}

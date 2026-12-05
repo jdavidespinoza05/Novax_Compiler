@@ -1,0 +1,46 @@
+// Pruebas sintácticas de expresiones y llamadas
+program PruebaExpresiones {
+    function sumar(a: int, b: int): int {
+        return a + b;
+    }
+    function esValido(n: int): bool {
+        return n >= 0 and n < 100;
+    }
+
+    main {
+        var x: int = 8;
+        var y: int = 3;
+        var r: int;
+        var valido: bool;
+
+        // CORRECTO
+        r = x + y * 2 - (x % y);
+        r = (x + y) / 2;
+        valido = (x > y) and not false;
+        valido = (x == 8) or (y != 0);
+        r = sumar(x, y);
+        valido = esValido(r);
+        print(sumar(4, 5));
+
+        // ERROR X1: operador sin operando derecho
+        r = x + ;
+        // ERROR X2: paréntesis de cierre faltante
+        r = (x + y;
+        // ERROR X3: expresión relacional incompleta
+        valido = x > ;
+        // ERROR X4: expresión lógica incompleta
+        valido = (x > y) and ;
+        // ERROR X5: expresión vacía
+        r = ();
+        // ERROR X6: falta coma entre argumentos
+        r = sumar(x y);
+        // ERROR X7: falta paréntesis de cierre
+        r = sumar(x, y;
+        // ERROR X8: argumento faltante
+        r = sumar(x, );
+
+        // CORRECTO: continuación
+        r = sumar(10, 20);
+        print(r);
+    }
+}

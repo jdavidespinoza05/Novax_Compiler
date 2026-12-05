@@ -1,0 +1,33 @@
+// Pruebas sintácticas de declaraciones de variables
+
+program PruebaVariables {
+    main {
+
+        // CORRECTO
+        var edad: int;
+        var precio: float = 25.50;
+        var activo: bool = true;
+        var nombre: string ;
+        var notas: array[float, 5];
+
+        // ERROR V1: falta el tipo
+        var cantidad;
+        // ERROR V2: falta ':'
+        var contador int;
+        // ERROR V3: falta el identificador
+        var : float;
+        // ERROR V4: falta ';'
+        var limite: int = 100
+        // ERROR V5: falta la expresión de inicialización
+        var saldo: float = ;
+        // ERROR V6: constante sin inicializador
+        const MAXIMO: int;
+        // ERROR V7: falta coma en el tipo arreglo
+        var datos: array[int 10];
+
+        // CORRECTO: continuación
+        var resultado: int = 0;
+        resultado = edad + resultado;
+        print(resultado);
+    }
+}

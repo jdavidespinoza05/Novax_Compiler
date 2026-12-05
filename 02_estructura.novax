@@ -1,0 +1,27 @@
+// Pruebas sintácticas de la estructura general
+
+// Este hay que correrlo asi y despues quitarle la palabra Estructura
+
+program Estructura {
+    var version: int = 1;
+
+    function obtenerVersion(): int {
+        return version;
+    }
+
+    var version: int = 1; //ERROR: Declaracion fuera de lugar
+
+    // ERROR E3: bloque sin la palabra main
+    {
+        print("Falta main");
+    }
+
+    // CORRECTO: punto de entrada
+    main {
+        print("Inicio");
+        print(obtenerVersion());
+    }
+}
+
+// ERROR E4: instrucción fuera del programa
+print("Fuera del programa");

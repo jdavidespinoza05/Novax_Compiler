@@ -1,0 +1,30 @@
+program Aritmetica {
+  const N: int = 7;
+  var x: int = -3;
+  main {
+    var y: int = 20;
+    print(y * x, y / 6, y % 6, -y / 6, -y % 6);
+    print(N * 2 + 1, (N + 1) * 2, 100 - N - N);
+    print(32767 + 1, 0x1F, 017);
+    var c: int = 0;
+    var s: int = 0;
+    while c != 10 {
+      c = c + 1;
+      if c % 2 == 0 {
+        continue;
+      }
+      s = s + c;
+      if c >= 9 { break; }
+    }
+    print(c, s);
+    for var k: int = 1; k <= 5; k++ {
+      if k == 3 { continue; }
+      print(k);
+    }
+    var m: int = 1;
+    for m = 10; m > 0; m = m - 4 {
+      print(m);
+    }
+    print(m < 0, m <= -2, m > -3, m >= -1, m != -2);
+  }
+}

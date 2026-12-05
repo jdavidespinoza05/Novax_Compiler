@@ -1,0 +1,9 @@
+Ingrese un numero:
+Ingrese un real:
+Ingrese su nombre:
+Ingrese true o false:
+n * 2 = -42
+f + 1 = 13.75
+Hola Maria
+b es true false
+listo

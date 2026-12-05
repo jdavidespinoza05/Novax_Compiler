@@ -1,0 +1,13 @@
+program Textos {
+  var nombre: string = "Novax";
+  var vacio: string;
+  main {
+    var saludo: string = "Hola";
+    print(saludo, nombre);
+    print("Simbolos: ;,(){}[]+-*/");
+    print(nombre == "Novax", nombre != "Novax", vacio == "", saludo == nombre);
+    vacio = saludo;
+    print(vacio);
+    print("fin");
+  }
+}

@@ -1,0 +1,40 @@
+program F {
+  var n: int;
+  var f: float;
+  var b: bool;
+  var s: string;
+  var a: array[int, 3];
+  const K: int = 1;
+  function g(): int { return true; }
+  function h(): void { return 1; }
+  function k(): float { return; }
+  main {
+    n = f;
+    f = n;
+    b = 1;
+    s = 5;
+    n = "x";
+    n = a;
+    a = 1;
+    a[1] = 2.5;
+    a[true] = 1;
+    a[5] = 1;
+    n[0] = 1;
+    K = 2;
+    K++;
+    b++;
+    s--;
+    if n { }
+    while s { }
+    for var i: int = 0; i + 1; i++ { }
+    n = b + 1;
+    b = not n;
+    n = -b;
+    b = s < s;
+    b = s == s;
+    b = n == b;
+    print(a);
+    read(K);
+    return 5;
+  }
+}

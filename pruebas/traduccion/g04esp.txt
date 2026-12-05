@@ -1,0 +1,5 @@
+Hola Novax
+Simbolos: ;,(){}[]+-*/
+true false true false
+Hola
+fin

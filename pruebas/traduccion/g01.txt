@@ -1,0 +1,32 @@
+program Basico {
+  var a: int = 10;
+  var b: int;
+  var activo: bool = true;
+  main {
+    b = a + 5;
+    print(b);
+    b = b - 20;
+    print(b);
+    a++;
+    a++;
+    b--;
+    print(a, b);
+    print(a == 12, a == b);
+    if a == 12 {
+      print("a es doce");
+    } else {
+      print("a no es doce");
+    }
+    if b == 0 {
+      print("no");
+    } else {
+      print("b no es cero");
+    }
+    var i: int = 0;
+    while i < 3 {
+      print("vuelta", i);
+      i++;
+    }
+    print(activo, not activo);
+  }
+}

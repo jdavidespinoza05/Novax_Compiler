@@ -1,0 +1,18 @@
+program Reales {
+  var precio: float = 25.50;
+  const PI: float = 3.14159;
+  main {
+    var r: float = 2;
+    var area: float;
+    area = PI * r * r;
+    print(area);
+    print(precio + 1, precio - 30, precio * 2, precio / 4);
+    var n: int = 3;
+    print(n + 0.5, n / 2, 7.5 % 2);
+    precio++;
+    print(precio);
+    print(precio > 26, precio == 26.5, n < 3.1, -precio);
+    r = n;
+    print(r);
+  }
+}

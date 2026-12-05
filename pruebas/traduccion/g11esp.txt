@@ -1,0 +1,6 @@
+100 40
+1024.00 3.38
+negativo cero positivo
+6.50 7 87
+1.00
+ok listo

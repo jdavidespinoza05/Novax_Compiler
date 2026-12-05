@@ -1,0 +1,16 @@
+program A {
+  var g: int = 1;
+  function f(p: int): int {
+    return p + q;
+  }
+  main {
+    var x: int;
+    x = y + 1;
+    x = y * 2;
+    z = 3;
+    read(w);
+    v++;
+    print(noExiste);
+    x = g + f(1);
+  }
+}

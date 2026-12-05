@@ -1,0 +1,8 @@
+program G {
+  main {
+    var x: int = 4;
+    var y: int = 10 / (5 - 5);
+    var z: int = x / 0;
+    var w: int = 7 % (3 - 3);
+  }
+}

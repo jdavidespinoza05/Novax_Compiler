@@ -1,0 +1,10 @@
+15
+-5
+12 -6
+true false
+a es doce
+b no es cero
+vuelta 0
+vuelta 1
+vuelta 2
+true false
