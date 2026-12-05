@@ -7,6 +7,7 @@ package codigo;
 import java.io.File;
 import java.io.IOException;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -26,7 +27,11 @@ public class FrmPrincipal extends javax.swing.JFrame {
 
     private static final java.util.logging.Logger logger = java.util.logging.Logger.getLogger(FrmPrincipal.class.getName());
     private javax.swing.JTextArea txtTablaSimbolos;
-    //private File archivoFuente = null;
+    private javax.swing.JTextArea txtEnsamblador;
+    private javax.swing.JTabbedPane pestanasResultado;
+
+    //Archivo cargado. El .asm se guarda en la misma carpeta y con el mismo nombre
+    private File archivoFuente = null;
 
     /**
      * Creates new form FrmPrincipal
@@ -35,22 +40,26 @@ public class FrmPrincipal extends javax.swing.JFrame {
 
         initComponents();
 
-        //Seccion de la tabla de simbolos
+        //Seccion de resultados del compilador: pestanas con los errores,
+        //la tabla de simbolos y el codigo ensamblador generado
 
-        txtTablaSimbolos = new javax.swing.JTextArea();
-        txtTablaSimbolos.setEditable(false);
-        txtTablaSimbolos.setBackground(new java.awt.Color(22, 27, 34));
-        txtTablaSimbolos.setForeground(new java.awt.Color(201, 209, 217));
-        //txtTablaSimbolos.setFont(new java.awt.Font("Consolas", 0, 14));
-        txtTablaSimbolos.setLineWrap(false); //Para que se vea ordenado entre columnas
+        jLabel4.setText("Compilador: Sintactico, Semantico y Codigo");
 
-        javax.swing.JScrollPane scrollPane2 = new javax.swing.JScrollPane(txtResultadoSintactico);
-        javax.swing.JScrollPane scrollPane3 = new javax.swing.JScrollPane(txtTablaSimbolos);
+        txtTablaSimbolos = crearAreaResultado();
+        txtEnsamblador = crearAreaResultado();
+        txtResultadoSintactico.setLineWrap(false);
+        txtResultadoSintactico.setFont(fuenteMonoespaciada());
 
-        jPanel3.add(scrollPane2);
-        jPanel3.add(scrollPane3);
-        jPanel3.setLayout(new java.awt.GridLayout(2, 1, 0, 10));
-        jPanel3.setPreferredSize(new java.awt.Dimension(860,560));
+        pestanasResultado = new javax.swing.JTabbedPane();
+        pestanasResultado.setFont(new java.awt.Font("Consolas", 1, 14));
+        pestanasResultado.addTab("Errores", new javax.swing.JScrollPane(txtResultadoSintactico));
+        pestanasResultado.addTab("Tabla de simbolos", new javax.swing.JScrollPane(txtTablaSimbolos));
+        pestanasResultado.addTab("Codigo ensamblador", new javax.swing.JScrollPane(txtEnsamblador));
+
+        jPanel3.removeAll();
+        jPanel3.setLayout(new java.awt.BorderLayout());
+        jPanel3.add(pestanasResultado, java.awt.BorderLayout.CENTER);
+        jPanel3.setPreferredSize(new java.awt.Dimension(860, 560));
 
 
         //Para agregar el scroll pane a la ventana
@@ -67,6 +76,34 @@ public class FrmPrincipal extends javax.swing.JFrame {
         jScrollPane1.setRowHeaderView(new NumerosDeLinea(txtEntrada));
         txtResultadoLexico.setLineWrap(false);
         this.setLocationRelativeTo(null);
+
+    }
+
+    //Area de texto de solo lectura con el mismo estilo que las demas (letra
+    //de ancho fijo para que las columnas de la tabla queden alineadas)
+    private javax.swing.JTextArea crearAreaResultado() {
+
+        javax.swing.JTextArea area = new javax.swing.JTextArea();
+        area.setEditable(false);
+        area.setBackground(new java.awt.Color(22, 27, 34));
+        area.setForeground(new java.awt.Color(201, 209, 217));
+        area.setCaretColor(new java.awt.Color(201, 209, 217));
+        area.setFont(fuenteMonoespaciada());
+        area.setLineWrap(false);
+        return area;
+
+    }
+
+    //Consolas si esta instalada (Windows); si no, la fuente de ancho fijo del sistema
+    private static java.awt.Font fuenteMonoespaciada() {
+
+        for (String familia : java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()) {
+            if ("Consolas".equals(familia)) {
+                return new java.awt.Font("Consolas", 0, 14);
+            }
+        }
+
+        return new java.awt.Font(java.awt.Font.MONOSPACED, 0, 14);
 
     }
 
@@ -361,9 +398,10 @@ public class FrmPrincipal extends javax.swing.JFrame {
         File archivo = new File(selector.getSelectedFile().getAbsolutePath());
         
         try {
-           String ST = new String(Files.readAllBytes(archivo.toPath()));
-           txtEntrada.setText(ST);
-           //archivoFuente = archivo;
+           txtEntrada.setText(leerArchivo(archivo));
+           txtEntrada.setCaretPosition(0);
+           archivoFuente = archivo;
+           setTitle("NOVAX - " + archivo.getName());
             
         } catch (IOException ex) {
             Logger.getLogger(FrmPrincipal.class.getName()).log(Level.SEVERE, null, ex);
@@ -373,18 +411,28 @@ public class FrmPrincipal extends javax.swing.JFrame {
     }//GEN-LAST:event_btnCargarActionPerformed
 
     private void btnAnalizarSintacticoActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnAnalizarSintacticoActionPerformed
-        // TODO add your handling code here:
-        
-        String ST = txtEntrada.getText();
-        LexerCup lexer = new LexerCup(new StringReader(ST));
+
+        //Analisis lexico, sintactico y semantico + generacion de codigo.
+        //El parser llama a las acciones semanticas mientras analiza (traduccion dirigida por sintaxis)
+        String codigo = txtEntrada.getText();
+        LexerCup lexer = new LexerCup(new StringReader(codigo));
         Sintax s = new Sintax(lexer);
+        s.setCodigoFuente(codigo);
+        String errorInterno = null;
 
         try {
             s.parse();
         } catch (Exception ex) {
-            Logger.getLogger(FrmPrincipal.class.getName()).log(Level.SEVERE, null, ex);
+            //Si el parser no se pudo recuperar de un error sintactico ese error ya esta
+            //en la lista; cualquier otra excepcion es un error del compilador
+            if (ex.getMessage() == null || !ex.getMessage().contains("Can't recover")) {
+                errorInterno = ex.toString();
+                Logger.getLogger(FrmPrincipal.class.getName()).log(Level.SEVERE, null, ex);
+            }
         }
 
+        //Si el parser se detuvo antes del final, se termina de recorrer el codigo
+        //para reportar todos los errores lexicos
         try {
             while (lexer.next_token().sym != sym.EOF) {
             }
@@ -392,39 +440,67 @@ public class FrmPrincipal extends javax.swing.JFrame {
             Logger.getLogger(FrmPrincipal.class.getName()).log(Level.SEVERE, null, ex);
         }
 
+        List<String> erroresLexicos = lexer.erroresLexicos;
+        List<String> erroresSintacticos = s.getErroresSintacticos();
+        List<String> erroresSemanticos = s.getErroresSemanticos();
+        boolean hayErrores = !erroresLexicos.isEmpty() || !erroresSintacticos.isEmpty()
+                || !erroresSemanticos.isEmpty() || errorInterno != null;
+
         StringBuilder resultado = new StringBuilder();
         resultado.append("=== Errores lexicos ===\n");
-        agregarLista(resultado, lexer.erroresLexicos);
+        agregarLista(resultado, erroresLexicos);
         resultado.append("\n=== Errores sintacticos ===\n");
-        agregarLista(resultado, s.getErroresSintacticos());
-        txtResultadoSintactico.setText(resultado.toString());
+        agregarLista(resultado, erroresSintacticos);
+        resultado.append("\n=== Errores semanticos ===\n");
+        agregarLista(resultado, erroresSemanticos);
 
-        //Seccion de la tabla de simbolos y creacion de archivo
+        if (errorInterno != null) {
+            resultado.append("\n=== Error interno del compilador ===\n").append(errorInterno).append("\n");
+        }
 
-        //txtTablaSimbolos.setText(acomodarSimbolos(s.getTablaSimbolos().toString()));
+        //Tabla de simbolos (se muestra aunque haya errores)
+        txtTablaSimbolos.setText(s.getTablaSimbolosTexto());
+        txtTablaSimbolos.setCaretPosition(0);
 
-        //Verifica que no hayan errores antes de crear el archivo
-        if(lexer.erroresLexicos.isEmpty() && s.getErroresSintacticos().isEmpty()){
-            //&& s.getErroresSemanticos().isEmpty()
+        //Codigo ensamblador: solo si no hubo ningun error
+        resultado.append("\n=== Codigo ensamblador ===\n");
 
-            //s.getTablaSimbolos().crearArchivo();
+        if (hayErrores) {
 
-            //Si no se ha cargado un archivo, se crea uno nuevo con el nombre del programa
-            //File fuente = archivoFuente != null ? archivoFuente : new File(s.getNombrePrograma() + ".novax");
+            resultado.append("No se genero el archivo .asm porque hay errores.\n");
+            txtEnsamblador.setText("No se genera codigo ensamblador mientras haya errores.\n"
+                    + "Revise la pestana \"Errores\".");
 
-            //try {
+        } else {
 
-                //Path salida = new GenerarArchivo().generarArchivo(fuente, s.getCodigoGenerado());
-                //txtResultadoSintactico.append("\nTraduccion generada: " + salida.toAbsolutePath() + "\n");
+            File destino = archivoDestino(s.getNombrePrograma());
 
-            //} catch (IOException | IllegalArgumentException e) {
+            if (destino == null) {
 
-            //    logger.log(Level.SEVERE, "No se pudo crear el archivo de traduccion", e);
-            //    txtResultadoSintactico.append("\nError al generar la traduccion: " + e.getMessage() + "\n");
+                resultado.append("No se guardo el archivo .asm (se cancelo).\n");
+                txtEnsamblador.setText(s.getCodigoGenerado(nombreBase(s.getNombrePrograma() + ".asm")));
 
-            //}
+            } else {
+
+                String asm = s.getCodigoGenerado(nombreBase(destino.getName()));
+                txtEnsamblador.setText(asm);
+
+                try {
+                    new GenerarArchivoEnsamblador().generarArchivo(destino, asm);
+                    resultado.append("Se genero el archivo:\n").append(destino.getAbsolutePath()).append("\n");
+                } catch (IOException ex) {
+                    resultado.append("No se pudo escribir el archivo ").append(destino.getAbsolutePath())
+                            .append(": ").append(ex.getMessage()).append("\n");
+                }
+
+            }
 
         }
+
+        txtEnsamblador.setCaretPosition(0);
+        txtResultadoSintactico.setText(resultado.toString());
+        txtResultadoSintactico.setCaretPosition(0);
+        pestanasResultado.setSelectedIndex(hayErrores ? 0 : 2);
 
     }//GEN-LAST:event_btnAnalizarSintacticoActionPerformed
 
@@ -436,7 +512,52 @@ public class FrmPrincipal extends javax.swing.JFrame {
     private void jButton2ActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_jButton2ActionPerformed
         // TODO add your handling code here:
         txtResultadoSintactico.setText(null);
+        txtTablaSimbolos.setText(null);
+        txtEnsamblador.setText(null);
     }//GEN-LAST:event_jButton2ActionPerformed
+
+    //Archivo .asm: mismo nombre y carpeta que el archivo cargado. Si el codigo se
+    //escribio a mano (no hay archivo cargado) se le pregunta al usuario donde guardarlo
+    private File archivoDestino(String nombrePrograma) {
+
+        if (archivoFuente != null) {
+            return GenerarArchivoEnsamblador.archivoParaFuente(archivoFuente);
+        }
+
+        javax.swing.JFileChooser selector = new javax.swing.JFileChooser();
+        selector.setDialogTitle("Guardar el codigo ensamblador");
+        String sugerido = nombrePrograma == null || nombrePrograma.equals("null") ? "programa" : nombrePrograma;
+        selector.setSelectedFile(new File(sugerido + ".asm"));
+
+        if (selector.showSaveDialog(this) != javax.swing.JFileChooser.APPROVE_OPTION) {
+            return null;
+        }
+
+        File elegido = selector.getSelectedFile();
+        return new File(elegido.getAbsoluteFile().getParentFile(), nombreBase(elegido.getName()) + ".asm");
+
+    }
+
+    //Nombre del archivo sin la extension
+    private static String nombreBase(String nombreArchivo) {
+        int punto = nombreArchivo.lastIndexOf('.');
+        return punto > 0 ? nombreArchivo.substring(0, punto) : nombreArchivo;
+    }
+
+    //Lee el archivo como UTF-8 y, si no lo es, como Windows-1252 (para no perder las tildes)
+    private static String leerArchivo(File archivo) throws IOException {
+
+        byte[] bytes = Files.readAllBytes(archivo.toPath());
+
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes)).toString().replace("\uFEFF", "");
+        } catch (java.nio.charset.CharacterCodingException ex) {
+            return new String(bytes, java.nio.charset.Charset.forName("windows-1252"));
+        }
+
+    }
 
     private void agregarLista(StringBuilder resultado, List<String> errores) {
         if (errores.isEmpty()) {
@@ -446,79 +567,6 @@ public class FrmPrincipal extends javax.swing.JFrame {
                 resultado.append(error).append("\n");
             }
         }
-    }
-
-    //Funcion que acomoda los simbolos de la tabla para mejor legibilidad
-    private String acomodarSimbolos(String tabla) {
-
-        String[] filas = tabla.split("\\R");
-        List<String[]> celdasPorFila = new ArrayList<>();
-        int columnas = 0;
-
-        for (String fila : filas) {
-            String[] celdas = fila.split("\\s*\\|\\s*", -1);
-            celdasPorFila.add(celdas);
-            columnas = Math.max(columnas, celdas.length);
-        }
-
-        int[] anchos = new int[columnas];
-        for (String[] celdas : celdasPorFila) {
-
-            for (int columna = 0; columna < celdas.length; columna++) {
-                anchos[columna] = Math.max(anchos[columna], celdas[columna].length());
-            }
-            
-        }
-
-        StringBuilder resultado = new StringBuilder();
-        for (int fila = 0; fila < celdasPorFila.size(); fila++) {
-            if (fila == 1) {
-                for (int columna = 0; columna < columnas; columna++) {
-                    //if (columna > 0) {
-                    //    resultado.append("-+-");
-                    //}
-                    resultado.append(repetirCaracter('-', anchos[columna]));
-                }
-                resultado.append('\n');
-            }
-
-            String[] celdas = celdasPorFila.get(fila);
-            for (int columna = 0; columna < columnas; columna++) {
-
-                if (columna > 0) {
-                    resultado.append(" | ");
-                }
-
-                String valor = columna < celdas.length ? celdas[columna] : "";
-                resultado.append(valor);
-
-                if (columna < columnas - 1) {
-
-                    resultado.append(repetirCaracter(' ', anchos[columna] - valor.length()));
-
-                }
-
-            }
-
-            if (fila < celdasPorFila.size() - 1) {
-                resultado.append('\n');
-            }
-
-        }
-        return resultado.toString();
-    }
-
-    //Repite el caracter para crear la tabla
-    private String repetirCaracter(char caracter, int cantidad) {
-
-        StringBuilder resultado = new StringBuilder(cantidad);
-
-        for (int i = 0; i < cantidad; i++) {
-            resultado.append(caracter);
-        }
-
-        return resultado.toString();
-
     }
 
     private boolean esError(Tokens tipo) {
