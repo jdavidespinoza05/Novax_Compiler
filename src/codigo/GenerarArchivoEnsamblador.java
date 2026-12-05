@@ -6,25 +6,29 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+//Escribe el codigo ensamblador generado en un archivo .asm
 public class GenerarArchivoEnsamblador {
 
-    public Path generarArchivo(File archivoFuente, String traduccion) throws IOException {
-
-        if (archivoFuente == null) {
-            //Cambiar el mensaje y la forma que se envia?
-            throw new IllegalArgumentException("Se requiere el archivo fuente para determinar la salida");
-        }
+    //Archivo .asm con el mismo nombre y en la misma carpeta que el archivo fuente
+    public static File archivoParaFuente(File archivoFuente) {
 
         String nombre = archivoFuente.getName();
         int punto = nombre.lastIndexOf('.');
-
         String base = punto > 0 ? nombre.substring(0, punto) : nombre;
 
-        Path directorio = archivoFuente.toPath().toAbsolutePath().getParent();
-        Path salida = directorio.resolve(base + ".asm");
-        
-        Files.write(salida, traduccion.getBytes(StandardCharsets.UTF_8));
+        return new File(archivoFuente.getAbsoluteFile().getParentFile(), base + ".asm");
 
+    }
+
+    //Guarda la traduccion en el archivo destino. El ensamblador solo usa caracteres ASCII
+    public Path generarArchivo(File destino, String traduccion) throws IOException {
+
+        if (destino == null) {
+            throw new IllegalArgumentException("Se requiere el archivo destino para guardar el codigo ensamblador");
+        }
+
+        Path salida = destino.toPath().toAbsolutePath();
+        Files.write(salida, traduccion.getBytes(StandardCharsets.US_ASCII));
         return salida;
 
     }

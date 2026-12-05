@@ -1,47 +1,50 @@
 package codigo;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
+//Acciones semanticas de la traduccion dirigida por sintaxis.
+//
+//El parser (Sintax.cup) llama a estas funciones cuando reduce una produccion.
+//Cada accion trabaja con la pila semantica: empila registros semanticos (RS)
+//o los saca para validar la semantica y generar el codigo ensamblador.
+//
+//Ejemplo con  x = a + 2;
+//  recuerdaVariable(x)    push RS_DO(x)
+//  recuerdaVariable(a)    push RS_DO(a)
+//  valorDeDestino()       (a se usa como valor)
+//  recuerdaConstante(2)   push RS_DO(2)
+//  recuerdaOperador(+)    push RS_Operador(+)
+//  evalBinary()           pop +, pop 2, pop a  -> genera el codigo -> push RS_DO(temporal)
+//  emitirAsignacion()     pop temporal, pop x  -> valida tipos y genera  x = temporal
 public class GestorSemantico {
 
-    //Considerar si usar Control, probablemente mejor quitarlo?
-    private static class Control {
+    private static class ErrorSemantico {
 
-        private  String clase;
-        private  String salida;
-        private  String prueba;
-        private  String actualizar;
-        private boolean tieneElse;
-        private String codigoActualizacion = "";
+        private final int linea;
+        private final String mensaje;
 
-        private Control(String clase, String salida, String prueba, String actualizar) {
-            this.clase = clase;
-            this.salida = salida;
-            this.prueba = prueba;
-            this.actualizar = actualizar;
+        private ErrorSemantico(int linea, String mensaje) {
+            this.linea = linea;
+            this.mensaje = mensaje;
         }
 
     }
 
     private final TablaSimbolos tabla = new TablaSimbolos();
     private final PilaSemantica pila = new PilaSemantica();
-    private final List<String> errores = new ArrayList<>();
+    private final GeneradorCodigo generador = new GeneradorCodigo();
+    private final List<ErrorSemantico> errores = new ArrayList<>();
 
-    //Evaluar StringBuilder, porque se usa, para que
-    private final StringBuilder codigoGlobal = new StringBuilder();
-    private final StringBuilder codigoInicializacionGlobal = new StringBuilder();
-    private final StringBuilder codigoPrincipal = new StringBuilder();
-
-    private final Deque<Control> controles = new ArrayDeque<>();
-
-    private int siguienteTemporal;  //temporal = test?
-    private int siguienteEtiqueta;  //cambiar nombre
-    private boolean enPrincipal;
-    private boolean capturandoActualizacion;
+    //Funcion que se esta analizando (null en las declaraciones globales y en el main)
     private Simbolo funcionActual;
+    private boolean enPrincipal;
+
+    //Nombres no declarados que ya se reportaron en la funcion (o main) actual,
+    //para no repetir el mismo error cada vez que se usa la variable
+    private final Set<String> noDeclaradosReportados = new HashSet<>();
 
     public GestorSemantico() {
         tabla.iniciar();
@@ -55,885 +58,1230 @@ public class GestorSemantico {
         return pila;
     }
 
-    public void entrarAlcance() {
-        tabla.entrarAlcance();
+    public void setCodigoFuente(String codigo) {
+        generador.setCodigoFuente(codigo);
     }
 
-    public void entrarAlcance(String nombre) {
-        tabla.entrarAlcance(nombre);
+    // ======================================================================
+    //  Ambitos
+    // ======================================================================
+
+    public void entrarAlcanceBloque() {
+        tabla.entrarAlcance(nombreAmbitoLocal());
     }
 
     public void salirAlcance() {
         tabla.salirAlcance();
     }
 
-    //Explicacion breve
-    public void declarar(String nombre, String categoria, TipoDato tipo, int linea) {
+    private String nombreAmbitoLocal() {
+
+        if (funcionActual != null) {
+            return "local de " + funcionActual.getNombre();
+        }
+
+        return enPrincipal ? "main" : "global";
+
+    }
+
+    // ======================================================================
+    //  Declaraciones (recuerda_tipo, recuerda_id, insertar_TS)
+    // ======================================================================
+
+    public void recuerdaTipo(TipoDato tipo) {
+        pila.hacerPush(RegistroSemantico.registro("RS_Tipo", tipo, null));
+    }
+
+    public void recuerdaId(String nombre, int linea) {
+
+        RegistroSemantico id = RegistroSemantico.registro("RS_ID", TipoDato.DESCONOCIDO, nombre);
+        id.setLinea(linea);
+        pila.hacerPush(id);
+
+    }
+
+    //Saca de la pila los RS_ID hasta encontrar el RS_Tipo y declara cada
+    //identificador en la tabla de simbolos con ese tipo
+    private List<Simbolo> insertarTS(String categoria) {
+
+        List<RegistroSemantico> identificadores = new ArrayList<>();
+
+        while (!pila.estaVacia() && "RS_ID".equals(pila.topePila().getClase())) {
+            identificadores.add(0, pila.hacerPop());
+        }
+
+        RegistroSemantico tipo = pila.hacerPop(); //RS_Tipo
+        List<Simbolo> declarados = new ArrayList<>();
+
+        for (RegistroSemantico identificador : identificadores) {
+
+            Simbolo simbolo = declarar(identificador.getDireccion(), categoria, tipo.getTipo(), identificador.getLinea());
+
+            if (simbolo != null) {
+                declarados.add(simbolo);
+            }
+
+        }
+
+        return declarados;
+
+    }
+
+    //Declara un simbolo en el ambito actual. Regresa null si ya existia (doble declaracion)
+    private Simbolo declarar(String nombre, String categoria, TipoDato tipo, int linea) {
+
+        if (!esNombreValido(nombre)) {
+            return null; //ya se reporto como error lexico
+        }
+
+        Simbolo previo = tabla.buscarLocal(nombre);
+
+        //Dentro de una funcion (o del main) tampoco se puede repetir el nombre de
+        //un parametro o de una variable local de un bloque de afuera
+        if (previo == null && !tabla.estaEnAlcanceGlobal()) {
+            previo = tabla.buscarEnAlcancesLocales(nombre);
+        }
+
+        if (previo != null) {
+            agregarError(linea, "doble declaracion de '" + nombre + "': ya fue declarado como "
+                    + previo.getCategoria() + " (" + previo.getAmbito() + ") en la linea " + previo.getLinea());
+            return null;
+        }
 
         Simbolo simbolo = new Simbolo(nombre, categoria, tipo, linea, tabla.getAmbitoActual());
+        tabla.declarar(simbolo);
+        return simbolo;
 
-        if (!tabla.declarar(simbolo)) {
-            agregarError(linea, "la " + categoria + " '" + nombre + "' ya fue declarada en este alcance");
+    }
+
+    //var x: tipo;   var x: tipo = expresion;   const x: tipo = expresion;
+    public void declararVariable(String nombre, TipoDato tipo, int linea, boolean constante, boolean conInicializador) {
+
+        RegistroSemantico inicial = conInicializador ? pila.hacerPop() : null;
+
+        recuerdaTipo(tipo);
+        recuerdaId(nombre, linea);
+        List<Simbolo> declarados = insertarTS(constante ? "constante" : "variable");
+
+        if (declarados.isEmpty()) {
             return;
         }
 
-        if ("parametro".equals(categoria) && funcionActual != null) {
+        Simbolo simbolo = declarados.get(0);
+        simbolo.setConstante(constante);
+
+        boolean inicialValido = inicial != null && !inicial.esDesconocido();
+
+        if (inicialValido && !compatibles(tipo, inicial.getTipo())) {
+            agregarError(linea, "no se puede inicializar " + (constante ? "la constante '" : "la variable '") + nombre
+                    + "' de tipo " + nombreTipo(tipo) + " con un valor de tipo " + nombreTipo(inicial.getTipo()));
+            inicialValido = false;
+        }
+
+        Object valorConocido = inicialValido && inicial.esConocido() ? convertir(tipo, inicial.getValor()) : null;
+
+        //Constant folding: el valor de una constante se guarda para usarlo al compilar
+        if (constante && valorConocido != null) {
+            simbolo.setValor(valorConocido);
+        }
+
+        //Traduccion. Una global con valor conocido queda con ese valor en el segmento de
+        //datos; las demas se inicializan con codigo (las del main y las funciones en 0)
+        boolean global = tabla.estaEnAlcanceGlobal();
+        boolean conCodigo = inicialValido ? (!global || valorConocido == null) : !global;
+
+        if (conCodigo) {
+            generador.marcarLinea(linea);
+        }
+
+        generador.declararVariable(simbolo, global ? valorConocido : null,
+                (constante ? "const " : "var ") + nombre + ": " + nombreTipo(tipo) + " (" + simbolo.getAmbito() + ")");
+
+        if (conCodigo && inicialValido) {
+            generador.asignar(variable(simbolo), inicial);
+        } else if (conCodigo) {
+            generador.asignarCero(simbolo);
+        }
+
+    }
+
+    //var a: array[tipo, tamano];  (el tamano ya esta en la pila)
+    public void declararArreglo(String nombre, TipoDato tipoElemento, int linea) {
+
+        RegistroSemantico tamano = pila.hacerPop();
+
+        recuerdaTipo(TipoDato.ARREGLO);
+        recuerdaId(nombre, linea);
+        List<Simbolo> declarados = insertarTS("arreglo");
+
+        if (declarados.isEmpty()) {
+            return;
+        }
+
+        Simbolo simbolo = declarados.get(0);
+        simbolo.setTipoElemento(tipoElemento);
+        int cantidad = 1;
+
+        if (!tamano.esDesconocido()) {
+
+            if (tamano.getTipo() != TipoDato.ENTERO || !tamano.esConocido()) {
+                agregarError(linea, "el tamano del arreglo '" + nombre + "' debe ser un numero entero o una constante int");
+            } else {
+
+                long valor = ((Number) tamano.getValor()).longValue();
+
+                if (valor <= 0) {
+                    agregarError(linea, "el tamano del arreglo '" + nombre + "' debe ser mayor que 0 y es " + valor);
+                } else {
+                    cantidad = (int) valor;
+                }
+
+            }
+
+        }
+
+        simbolo.setTamano(cantidad);
+
+        if (!tabla.estaEnAlcanceGlobal()) {
+            generador.marcarLinea(linea);
+        }
+
+        generador.declararArreglo(simbolo, "var " + nombre + ": array[" + nombreTipo(tipoElemento) + ", "
+                + cantidad + "] (" + simbolo.getAmbito() + ")");
+
+        if (!tabla.estaEnAlcanceGlobal()) {
+            generador.limpiarArreglo(simbolo);
+        }
+
+    }
+
+    // ======================================================================
+    //  Funciones y main
+    // ======================================================================
+
+    //function nombre(  -> se declara la funcion y se abre el ambito de sus parametros
+    public void iniciarFuncion(String nombre, int linea) {
+
+        tabla.salirHastaGlobal();
+        enPrincipal = false;
+        noDeclaradosReportados.clear();
+
+        Simbolo funcion = new Simbolo(nombre, "funcion", TipoDato.DESCONOCIDO, linea, "global");
+        Simbolo previo = esNombreValido(nombre) ? tabla.buscarGlobal(nombre) : null;
+
+        if (previo != null) {
+            agregarError(linea, "doble declaracion de '" + nombre + "': ya fue declarado como "
+                    + previo.getCategoria() + " (" + previo.getAmbito() + ") en la linea " + previo.getLinea());
+        } else if (esNombreValido(nombre)) {
+            tabla.declararGlobal(funcion);
+        }
+
+        //Aunque este repetida se analiza igual (sus parametros y su cuerpo)
+        funcionActual = funcion;
+        generador.iniciarFuncion(funcion);
+        tabla.entrarAlcance("parametros de " + nombre);
+
+    }
+
+    public void declararParametro(String nombre, TipoDato tipo, int linea) {
+
+        recuerdaTipo(tipo);
+        recuerdaId(nombre, linea);
+        List<Simbolo> declarados = insertarTS("parametro");
+
+        if (funcionActual != null) {
             funcionActual.agregarParametro(tipo);
         }
 
-        if (tabla.estaEnAlcanceGlobal() && ("variable".equals(categoria) || "constante".equals(categoria))) {
-            codigoGlobal.append(nombre).append(": .").append(directiva(tipo)).append(" 0\n");
-        } else if (enPrincipal && "principal".equals(simbolo.getAmbito()) && ("variable".equals(categoria) || "constante".equals(categoria))) {
-            codigoGlobal.append(nombre).append(": .").append(directiva(tipo)).append(" 0\n");
-        }
-
-    }
-
-    public void declararVariable(String nombre, TipoDato tipo, int linea,  RegistroSemantico inicial, boolean constante) {
-        
-        boolean duplicada = tabla.buscarLocal(nombre) != null;
-
-        recuerdaTipo(tipo);
-        recuerdaId(nombre);
-        insertarTS(constante ? "constante" : "variable", linea);
-
-        if (duplicada) {
-            return;
-        }
-
-        Simbolo simbolo = tabla.buscarLocal(nombre);
-
-        if (inicial == null) {
-
-            if (constante && simbolo != null) {
-                simbolo.setConstante(true);
-            }
-            return;
-        }
-
-        RegistroSemantico destino = new RegistroSemantico(tipo, nombre);
-
-        if (!validarAsignacion(destino, inicial, linea)) {
-
-            if (constante && simbolo != null) {
-                simbolo.setConstante(true);
-            }
-            return;
-        }
-
-        String instruccion = inicial.getCodigo() + "MOV " + nombre + ", " + obtenerFuente(inicial) + "\n";
-
-        if (tabla.estaEnAlcanceGlobal()) {
-            codigoInicializacionGlobal.append(instruccion);
+        if (!declarados.isEmpty()) {
+            generador.declararParametro(declarados.get(0));
         } else {
-            emitir(instruccion);
-        }
-
-        if (constante && simbolo != null) {
-            simbolo.setConstante(true);
+            //Parametro repetido: igual ocupa su espacio para que los demas queden bien
+            generador.declararParametro(new Simbolo(nombre, "parametro", tipo, linea, ""));
         }
 
     }
 
-    public void declararConstante(String nombre, TipoDato tipo, int linea) {
-
-        Simbolo simbolo = new Simbolo(nombre, "constante", tipo, linea, tabla.getAmbitoActual());
-        simbolo.setConstante(true);
-
-        if (!tabla.declarar(simbolo)) {
-            agregarError(linea, "la constante '" + nombre + "' ya fue declarada en este alcance");
-        } else if (tabla.estaEnAlcanceGlobal()) {
-            codigoGlobal.append(nombre).append(": .").append(directiva(tipo)).append(" 0\n");
-        }
-
-    }
-
-    public void declararGlobal(String nombre, String categoria, TipoDato tipo, int linea) {
-
-        if (!tabla.declararGlobal(new Simbolo(nombre, categoria, tipo, linea, "global"))) {
-            agregarError(linea, "la " + categoria + " '" + nombre + "' ya fue declarada en el alcance global");
-        }
-
-    }
-
-    //Funcion que inserta en la tabla de simbolos los identificadores 
-    //en pila hasta que encuentra un RS_Tipo, luego agrega a la
-    //tabla esos identificadores con el tipo que encuentra
-    public void insertarTS(String categoria, int linea) {
-
-        RegistroSemantico tope = pila.topePila();
-        List<RegistroSemantico> identificadores = new ArrayList<>();
-
-        while (tope != null && !"RS_Tipo".equals(tope.getClase())) {
-            identificadores.add(pila.hacerPop());
-            tope = pila.topePila();
-        }
-
-        if (tope != null) {
-
-            RegistroSemantico tipo = pila.hacerPop();
-
-            for (RegistroSemantico identificador : identificadores) {
-                declarar(identificador.getDireccion(), categoria, tipo.getTipo(), linea);
-            }
-
-        }
-    }
-
-
-    public Simbolo iniciarFuncion(String nombre, int linea, List<RegistroSemantico> parametros) {
-
-        Simbolo existente = tabla.buscarGlobal(nombre);
-        declararGlobal(nombre, "funcion", TipoDato.DESCONOCIDO, linea);
-        funcionActual = existente == null ? tabla.buscarGlobal(nombre) : null;
-
-        if (funcionActual != null && parametros != null) {
-
-            for (RegistroSemantico parametro : parametros) {
-        
-                funcionActual.agregarParametro(parametro.getTipo());
-
-            }
-
-        }
-
-        return funcionActual;
-    }
-
-    //Explicacion breve
     public void definirRetornoFuncion(TipoDato tipo) {
 
-        if (funcionActual != null && "funcion".equals(funcionActual.getCategoria())) {
+        if (funcionActual != null) {
             funcionActual.setTipo(tipo);
         }
+
     }
 
     public void finalizarFuncion() {
+
+        generador.finalizarFuncion();
         funcionActual = null;
-        salirAlcance();
-    }
-
-    //Explicacion breve
-    public RegistroSemantico resolver(String nombre, int linea) {
-
-        Simbolo simbolo = tabla.buscar(nombre);
-
-        if (simbolo == null) {
-
-            agregarError(linea, "el identificador '" + nombre + "' no ha sido declarado");
-
-            Simbolo erroneo = new Simbolo(nombre, "ERROR", TipoDato.DESCONOCIDO, linea, tabla.getAmbitoActual());
-            tabla.declarar(erroneo);
-
-            return new RegistroSemantico(TipoDato.DESCONOCIDO, nombre);
-
-        }
-
-        return new RegistroSemantico(simbolo.getTipo(), nombre);
-    }
-
-    public RegistroSemantico recuerdaVariable(String nombre, int linea) {
-
-        RegistroSemantico registro = resolver(nombre, linea);
-        pila.hacerPush(registro);
-
-        return registro;
+        tabla.salirHastaGlobal();
 
     }
 
-    public void recuerdaOperador(String operador) {
+    public void iniciarPrincipal() {
 
-        pila.hacerPush(RegistroSemantico.registro("RS_Operador", TipoDato.DESCONOCIDO, operador));
+        tabla.salirHastaGlobal();
+        funcionActual = null;
+        enPrincipal = true;
+        noDeclaradosReportados.clear();
+        generador.setContexto(GeneradorCodigo.Contexto.MAIN);
 
     }
 
-    public boolean validarAsignacion(RegistroSemantico destino, RegistroSemantico expresion, int linea) {
+    //return;   return expresion;
+    public void validarRetorno(boolean conValor, int linea) {
 
-        if (destino == null || expresion == null || destino.getTipo() == TipoDato.DESCONOCIDO 
-        || expresion.getTipo() == TipoDato.DESCONOCIDO) {
-            return false;
-        }
+        RegistroSemantico valor = conValor ? pila.hacerPop() : null;
 
-        Simbolo simboloDestino = tabla.buscar(destino.getDireccion());
+        if (funcionActual != null) {
 
-        if (simboloDestino != null && simboloDestino.esConstante()) {
+            String nombre = funcionActual.getNombre();
+            TipoDato esperado = funcionActual.getTipo();
 
-            agregarError(linea, "no se puede asignar un valor a la constante '" + simboloDestino.getNombre() + "'");
-
-            return false;
-        }
-
-        if (destino.getTipo() != expresion.getTipo() && !(destino.getTipo() == TipoDato.FLOTANTE 
-        && expresion.getTipo() == TipoDato.ENTERO)) {
-            
-            agregarError(linea, "tipos incompatibles en asignacion: se esperaba " + 
-            nombreTipo(destino.getTipo()) + " y se encontro " + nombreTipo(expresion.getTipo()));
-
-            return false;
-        }
-
-        return true;
-    }
-
-    //Explicacion breve, cambiar nombre?
-    public RegistroSemantico resolverLlamada(String nombre, int linea, List<RegistroSemantico> argumentos) {
-        
-        Simbolo simbolo = tabla.buscar(nombre);
-
-        if (simbolo == null) {
-
-            agregarError(linea, "la funcion '" + nombre + "' no ha sido declarada");
-
-            return new RegistroSemantico(TipoDato.DESCONOCIDO, nombre);
-        }
-
-        if (!"funcion".equals(simbolo.getCategoria())) {
-
-            agregarError(linea, "'" + nombre + "' no es una funcion");
-
-            return new RegistroSemantico(TipoDato.DESCONOCIDO, nombre);
-        }
-
-        List<RegistroSemantico> args = argumentos == null ? new ArrayList<>() : argumentos;
-        List<TipoDato> parametros = simbolo.getParametros();
-
-        if (args.size() != parametros.size()) {
-
-            agregarError(linea, "la funcion '" + nombre + "' espera " + parametros.size() + 
-            " parametro(s) y recibio " + args.size());
-        }
-
-        for (int i = 0; i < Math.min(args.size(), parametros.size()); i++) {
-
-            if (!tiposCompatibles(parametros.get(i), args.get(i).getTipo())) {
-
-                agregarError(linea, "el parametro " + (i + 1) + " de la funcion '" + nombre +
-                "' debe ser " + nombreTipo(parametros.get(i)) + " y se encontro " + 
-                nombreTipo(args.get(i).getTipo()));
+            if (esperado == TipoDato.VOID && conValor) {
+                agregarError(linea, "la funcion '" + nombre + "' es void, no puede retornar un valor");
+                return;
             }
+
+            if (esperado != TipoDato.VOID && esperado != TipoDato.DESCONOCIDO && !conValor) {
+                agregarError(linea, "la funcion '" + nombre + "' debe retornar un valor de tipo " + nombreTipo(esperado));
+                return;
+            }
+
+            if (conValor && (valor.esDesconocido() || esperado == TipoDato.DESCONOCIDO)) {
+                return;
+            }
+
+            if (conValor && !compatibles(esperado, valor.getTipo())) {
+                agregarError(linea, "la funcion '" + nombre + "' debe retornar " + nombreTipo(esperado)
+                        + " y se esta retornando " + nombreTipo(valor.getTipo()));
+                return;
+            }
+
+            generador.marcarLinea(linea);
+            generador.retornar(valor);
+
+        } else if (enPrincipal) {
+
+            if (conValor) {
+                agregarError(linea, "el main no puede retornar un valor (use solo 'return;')");
+                return;
+            }
+
+            generador.marcarLinea(linea);
+            generador.terminarPrograma();
+
         }
 
-        StringBuilder codigo = new StringBuilder();
-
-        for (RegistroSemantico argumento : args) {
-            codigo.append(argumento.getCodigo());
-        }
-
-        String temporal = nuevoTemporal();
-
-        codigo.append("CALL ").append(nombre).append(", ").append(String.join(", ", fuentes(args)))
-        .append("\n").append("MOV ").append(temporal).append(", RET\n");
-        
-        return new RegistroSemantico(simbolo.getTipo(), temporal, codigo.toString(), false, null);
-    
     }
 
-    public void validarCondicion(RegistroSemantico condicion, int linea) {
+    // ======================================================================
+    //  Expresiones
+    // ======================================================================
 
-        if (condicion != null && condicion.getTipo() != TipoDato.BOOLEANO 
-        && condicion.getTipo() != TipoDato.DESCONOCIDO) {
-            
-            agregarError(linea, "la condicion debe ser una expresion booleana");
-        
-        }
+    //recuerda_constante: push RS_DO con el valor del literal
+    public void recuerdaConstante(TipoDato tipo, String lexema, int linea) {
 
-    }
-
-    //Explicacion breve
-    public RegistroSemantico constante(TipoDato tipo, String lexema) {
-
-        Object valor = lexema;
+        Object valor;
 
         try {
 
             switch (tipo) {
+
                 case ENTERO:
+                    long numero;
                     if (lexema.startsWith("0x") || lexema.startsWith("0X")) {
-                        valor = Long.parseLong(lexema.substring(2), 16);
+                        numero = Long.parseLong(lexema.substring(2), 16);
                     } else if (lexema.length() > 1 && lexema.startsWith("0")) {
-                        valor = Long.parseLong(lexema.substring(1), 8);
+                        numero = Long.parseLong(lexema.substring(1), 8);
                     } else {
-                        valor = Long.parseLong(lexema);
+                        numero = Long.parseLong(lexema);
                     }
+                    if (numero > Short.MAX_VALUE) {
+                        agregarError(linea, "el numero " + lexema + " no cabe en un int (de -32768 a 32767)");
+                        pila.hacerPush(RegistroSemantico.desconocido());
+                        return;
+                    }
+                    valor = numero;
                     break;
+
                 case FLOTANTE:
                     valor = Double.parseDouble(lexema);
                     break;
+
                 case BOOLEANO:
                     valor = Boolean.valueOf(lexema);
                     break;
-                case CADENA:
-                    valor = lexema.length() >= 2 ? lexema.substring(1, lexema.length() - 1) : lexema;
+
+                default: //CADENA: se quitan las comillas
+                    String texto = lexema.startsWith("\"") ? lexema.substring(1) : lexema;
+                    valor = texto.endsWith("\"") ? texto.substring(0, texto.length() - 1) : texto;
                     break;
-                default:
-                    break;
+
             }
 
         } catch (NumberFormatException ex) {
 
-            agregarError(0, "constante numerica invalida '" + lexema + "'");
-            tipo = TipoDato.DESCONOCIDO;
+            //Numero mal formado (0x, 089, ...): ya se reporto como error lexico
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
 
         }
 
-        return new RegistroSemantico(tipo, String.valueOf(valor), "", true, valor);
-    
+        pila.hacerPush(RegistroSemantico.constante(tipo, valor));
+
     }
 
-    public RegistroSemantico evalBinary(RegistroSemantico izquierdo, RegistroSemantico derecho, String operador, int linea) {
-        
-        TipoDato tipo = operar(izquierdo.getTipo(), derecho.getTipo(), operador, linea);
+    //recuerda_variable: push RS_DO de la variable (todavia no se sabe si se va a leer o a asignar)
+    public void recuerdaVariable(String nombre, int linea) {
 
-        if (tipo == TipoDato.DESCONOCIDO) {
-            return new RegistroSemantico(tipo, "ERROR");
+        Simbolo simbolo = buscarVariable(nombre, linea);
+
+        if (simbolo == null) {
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
         }
 
-        if (izquierdo.esConocido() && derecho.esConocido()) {
+        RegistroSemantico registro = variable(simbolo);
+        registro.setLinea(linea);
+        pila.hacerPush(registro);
 
-            try {
+    }
 
-                Object valor = calcular(izquierdo.getValor(), derecho.getValor(), operador);
+    //a[expresion]: pop del indice, push RS_DO del elemento
+    public void recuerdaElemento(String nombre, int linea) {
 
-                return new RegistroSemantico(tipo, String.valueOf(valor), "", true, valor);
-            
-            } catch (ArithmeticException ex) {
+        RegistroSemantico indice = pila.hacerPop();
+        Simbolo simbolo = buscarVariable(nombre, linea);
 
-                agregarError(linea, "division entre cero en expresion constante");
+        if (simbolo == null) {
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
+        }
 
-                return new RegistroSemantico(TipoDato.DESCONOCIDO, "ERROR");
+        if (!simbolo.esArreglo()) {
+            agregarError(linea, "'" + nombre + "' no es un arreglo, no se puede usar con [ ]");
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
+        }
+
+        if (!indice.esDesconocido()) {
+
+            if (indice.getTipo() != TipoDato.ENTERO) {
+                agregarError(linea, "el indice del arreglo '" + nombre + "' debe ser int y es " + nombreTipo(indice.getTipo()));
+                indice = RegistroSemantico.desconocido();
+            } else if (indice.esConocido()) {
+
+                long posicion = ((Number) indice.getValor()).longValue();
+
+                if (posicion < 0 || posicion >= simbolo.getTamano()) {
+                    agregarError(linea, "el indice " + posicion + " esta fuera del arreglo '" + nombre
+                            + "' (va de 0 a " + (simbolo.getTamano() - 1) + ")");
+                }
+
             }
 
         }
 
-        String temporal = nuevoTemporal();
-        String opcode = opcode(operador);
-        String codigo = izquierdo.getCodigo() + derecho.getCodigo() + "LOAD R1, " + 
-        obtenerFuente(izquierdo) + "\n" + opcode + " R1, " + obtenerFuente(derecho) + 
-        "\n" + "STORE " + temporal + ", R1\n";
-
-        return new RegistroSemantico(tipo, temporal, codigo, false, null);
+        RegistroSemantico elemento = RegistroSemantico.direccion(simbolo.getTipoElemento(), simbolo.getEtiqueta());
+        elemento.setSimbolo(simbolo);
+        elemento.setIndice(indice);
+        elemento.setLinea(linea);
+        pila.hacerPush(elemento);
 
     }
 
-    //Cambiar nombre negar?
-    public RegistroSemantico negar(RegistroSemantico expresion, int linea) {
+    //La variable que esta en el tope se usa como valor dentro de una expresion
+    public void valorDeDestino(int linea) {
 
-        if (expresion.getTipo() != TipoDato.BOOLEANO && expresion.getTipo() != TipoDato.DESCONOCIDO) {
+        RegistroSemantico registro = pila.hacerPop();
+        Simbolo simbolo = registro.getSimbolo();
 
-            agregarError(linea, "el operador 'not' requiere una expresion booleana");
+        if (registro.esDesconocido() || simbolo == null) {
+            pila.hacerPush(registro);
+            return;
+        }
 
-            return new RegistroSemantico(TipoDato.DESCONOCIDO, "ERROR");
+        //Elemento de arreglo: se copia a un temporal
+        if (registro.getIndice() != null) {
 
+            if (registro.getIndice().esDesconocido()) {
+                pila.hacerPush(RegistroSemantico.direccion(registro.getTipo(), null));
+                return;
+            }
+
+            generador.marcarLinea(linea);
+            pila.hacerPush(generador.leerElemento(registro));
+            return;
+
+        }
+
+        //Constant folding: una constante con valor conocido se usa como su valor
+        if (simbolo.esConstante() && simbolo.getValor() != null) {
+            pila.hacerPush(RegistroSemantico.constante(simbolo.getTipo(), simbolo.getValor()));
+            return;
+        }
+
+        pila.hacerPush(registro);
+
+    }
+
+    //recuerda_operador: push RS_Operador
+    public void recuerdaOperador(String operador) {
+        pila.hacerPush(RegistroSemantico.registro("RS_Operador", TipoDato.DESCONOCIDO, operador));
+    }
+
+    //eval_binary: pop operador, pop operando derecho, pop operando izquierdo.
+    //Si los dos se conocen se calcula en compilacion (constant folding),
+    //si no se genera el codigo y se empila el temporal con el resultado
+    public void evalBinary(int linea) {
+
+        String operador = pila.hacerPop().getDireccion();
+        RegistroSemantico derecho = pila.hacerPop();
+        RegistroSemantico izquierdo = pila.hacerPop();
+
+        TipoDato tipo = operar(izquierdo.getTipo(), derecho.getTipo(), operador, linea);
+
+        if (tipo == TipoDato.DESCONOCIDO) {
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
+        }
+
+        boolean division = "/".equals(operador) || "%".equals(operador);
+
+        if (izquierdo.esConocido() && derecho.esConocido()) {
+
+            if (division && esCero(derecho.getValor())) {
+                agregarError(linea, "division entre cero en una expresion constante");
+                pila.hacerPush(RegistroSemantico.desconocido());
+                return;
+            }
+
+            pila.hacerPush(RegistroSemantico.constante(tipo, calcular(izquierdo.getValor(), derecho.getValor(), operador, tipo)));
+            return;
+
+        }
+
+        if (division && derecho.esConocido() && esCero(derecho.getValor())) {
+            agregarError(linea, "division entre cero");
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
+        }
+
+        generador.marcarLinea(linea);
+        pila.hacerPush(generador.operacionBinaria(operador, izquierdo, derecho, tipo));
+
+    }
+
+    //not expresion
+    public void negar(int linea) {
+
+        RegistroSemantico expresion = pila.hacerPop();
+
+        if (expresion.esDesconocido()) {
+            pila.hacerPush(expresion);
+            return;
+        }
+
+        if (expresion.getTipo() != TipoDato.BOOLEANO) {
+            agregarError(linea, "el operador 'not' necesita un bool y se encontro " + nombreTipo(expresion.getTipo()));
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
+        }
+
+        if (expresion.esConocido()) {
+            pila.hacerPush(RegistroSemantico.constante(TipoDato.BOOLEANO, !Boolean.TRUE.equals(expresion.getValor())));
+            return;
+        }
+
+        generador.marcarLinea(linea);
+        pila.hacerPush(generador.negacionLogica(expresion));
+
+    }
+
+    //- expresion
+    public void negarNumero(int linea) {
+
+        RegistroSemantico expresion = pila.hacerPop();
+
+        if (expresion.esDesconocido()) {
+            pila.hacerPush(expresion);
+            return;
+        }
+
+        if (expresion.getTipo() != TipoDato.ENTERO && expresion.getTipo() != TipoDato.FLOTANTE) {
+            agregarError(linea, "el operador '-' necesita un int o un float y se encontro " + nombreTipo(expresion.getTipo()));
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
         }
 
         if (expresion.esConocido()) {
 
-            Object valor = !Boolean.TRUE.equals(expresion.getValor());
+            Object valor = expresion.getTipo() == TipoDato.FLOTANTE
+                    ? (Object) (-((Number) expresion.getValor()).doubleValue())
+                    : (Object) GeneradorCodigo.int16(-((Number) expresion.getValor()).longValue());
 
-            return new RegistroSemantico(TipoDato.BOOLEANO, String.valueOf(valor),"", true, valor);
+            pila.hacerPush(RegistroSemantico.constante(expresion.getTipo(), valor));
+            return;
+
         }
 
-        String temporal = nuevoTemporal();
-        
-        return new RegistroSemantico(TipoDato.BOOLEANO, temporal, expresion.getCodigo() + "NOT " +
-        temporal + ", " + obtenerFuente(expresion) + "\n", false, null);
+        generador.marcarLinea(linea);
+        pila.hacerPush(generador.negacionNumerica(expresion));
 
     }
 
-    //Cambiar nombre negar?
-    public RegistroSemantico negarNumero(RegistroSemantico expresion, int linea) {
-
-        if (expresion.getTipo() != TipoDato.ENTERO && expresion.getTipo() != TipoDato.FLOTANTE
-        && expresion.getTipo() != TipoDato.DESCONOCIDO) {
-
-            agregarError(linea, "el operador unario '-' requiere un numero");
-
-            return new RegistroSemantico(TipoDato.DESCONOCIDO, "ERROR");
-        }
-
-        if (expresion.esConocido()) {
-
-            Object valor = expresion.getValor() instanceof Double 
-            ? -((Double) expresion.getValor())
-            : -((Number) expresion.getValor()).longValue();
-
-            return new RegistroSemantico(expresion.getTipo(), String.valueOf(valor),"", true, valor);
-
-        }
-
-        String temporal = nuevoTemporal();
-
-        return new RegistroSemantico(expresion.getTipo(), temporal, expresion.getCodigo() + "NEG " +
-        temporal + ", " + obtenerFuente(expresion) + "\n", false, null);
-
-    }
-
-    //Cambiar operar
-    public TipoDato operar(TipoDato izquierdo, TipoDato derecho, String operador, int linea) {
+    //Revisa que el operador se pueda aplicar a esos tipos y regresa el tipo del resultado
+    private TipoDato operar(TipoDato izquierdo, TipoDato derecho, String operador, int linea) {
 
         if (izquierdo == TipoDato.DESCONOCIDO || derecho == TipoDato.DESCONOCIDO) {
             return TipoDato.DESCONOCIDO;
         }
 
-        if ("or".equals(operador) || "and".equals(operador)) {
+        switch (operador) {
 
-            if (izquierdo == TipoDato.BOOLEANO && derecho == TipoDato.BOOLEANO) {
-                return TipoDato.BOOLEANO;
-            }
+            case "or":
+            case "and":
+                if (izquierdo == TipoDato.BOOLEANO && derecho == TipoDato.BOOLEANO) {
+                    return TipoDato.BOOLEANO;
+                }
+                break;
 
-        } else if ("==".equals(operador) || "!=".equals(operador)) {
+            case "==":
+            case "!=":
+                if ((izquierdo == derecho && izquierdo != TipoDato.ARREGLO && izquierdo != TipoDato.VOID)
+                        || tiposNumericos(izquierdo, derecho)) {
+                    return TipoDato.BOOLEANO;
+                }
+                break;
 
-            if (izquierdo == derecho || tiposNumericos(izquierdo, derecho)) {
-                return TipoDato.BOOLEANO;
-            }
+            case "<":
+            case ">":
+            case "<=":
+            case ">=":
+                if (tiposNumericos(izquierdo, derecho)) {
+                    return TipoDato.BOOLEANO;
+                }
+                break;
 
-        } else if ("<".equals(operador) || ">".equals(operador) || "<=".equals(operador) ||
-         ">=".equals(operador)) {
-
-            if (tiposNumericos(izquierdo, derecho)) {
-                return TipoDato.BOOLEANO;
-            }
-
-        } else if (tiposNumericos(izquierdo, derecho)) {
-
-            return izquierdo == TipoDato.FLOTANTE 
-            || derecho == TipoDato.FLOTANTE 
-            ? TipoDato.FLOTANTE : TipoDato.ENTERO;
+            default: // + - * / %
+                if (tiposNumericos(izquierdo, derecho)) {
+                    return izquierdo == TipoDato.FLOTANTE || derecho == TipoDato.FLOTANTE
+                            ? TipoDato.FLOTANTE : TipoDato.ENTERO;
+                }
+                break;
 
         }
 
-        agregarError(linea, "operacion '" + operador + "' no valida para " + nombreTipo(izquierdo) +
-        " y " + nombreTipo(derecho));
+        agregarError(linea, "el operador '" + operador + "' no se puede usar entre " + nombreTipo(izquierdo)
+                + " y " + nombreTipo(derecho));
 
         return TipoDato.DESCONOCIDO;
+
     }
 
-    //Cambiar emitir
-    public void emitirAsignacion(RegistroSemantico destino, RegistroSemantico expresion, int linea) {
+    // ======================================================================
+    //  Llamadas a funciones
+    // ======================================================================
 
-        if (validarAsignacion(destino, expresion, linea)) {
+    //nombre(arg1, ..., argN): los argumentos ya estan en la pila
+    public void resolverLlamada(String nombre, int cantidad, int linea) {
 
-            emitir(expresion.getCodigo() + "MOV " + destino.getDireccion() + ", " +
-            obtenerFuente(expresion) + "\n");
+        List<RegistroSemantico> argumentos = new ArrayList<>();
 
+        for (int i = 0; i < cantidad; i++) {
+            argumentos.add(0, pila.hacerPop());
         }
 
-    }
-
-    //Cambiar emitir
-    public void emitirIncremento(RegistroSemantico destino, boolean incrementar) {
-
-        emitir("LOAD R1, " + destino.getDireccion() + "\n" + (incrementar ? "ADD" : "SUB") +
-        " R1, 1\n" + "STORE " + destino.getDireccion() + ", R1\n");
-
-    }
-
-    //Cambiar emitir
-    public void emitirPrint(List<RegistroSemantico> expresiones) {
-
-        if (expresiones == null) {
+        if (!esNombreValido(nombre)) {
+            pila.hacerPush(RegistroSemantico.desconocido());
             return;
         }
 
-        for (RegistroSemantico expresion : expresiones) {
-            emitir(expresion.getCodigo() + "PRINT " + obtenerFuente(expresion) + "\n");
+        Simbolo simbolo = tabla.buscar(nombre);
+
+        if (simbolo == null) {
+
+            if (noDeclaradosReportados.add(nombre + "()")) {
+                agregarError(linea, "la funcion '" + nombre + "' no ha sido declarada");
+            }
+
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
+
         }
 
-    }
-
-    //Cambiar nombre Principal (main?)
-    public void iniciarPrincipal() {
-        enPrincipal = true;
-    }
-
-    public void iniciarIf() {
-
-        String salida = nuevaEtiqueta() + "_IF";
-        String elseLabel = nuevaEtiqueta() + "_IF";
-        RegistroSemantico registro = RegistroSemantico.registro("RS_IF", TipoDato.DESCONOCIDO, "");
-
-        registro.setExitLabel(salida);
-        registro.setTestLabel(elseLabel);
-
-        pila.hacerPush(registro);
-        controles.push(new Control("if", salida, elseLabel, null));
-
-    }
-
-    public void testIf(RegistroSemantico condicion) {
-
-        Control control = controles.peek();
-
-        if (control != null && "if".equals(control.clase)) {
-
-            emitir(condicion.getCodigo() + "JZ " + obtenerFuente(condicion) + ", " + control.prueba + "\n");
-        
-        }
-    }
-
-
-    public void iniciarElse() {
-
-        Control control = controles.peek();
-
-        if (control != null && "if".equals(control.clase)) {
-
-            control.tieneElse = true;
-            emitir("JMP " + control.salida + "\n" + control.prueba + ":\n");
-            
-        }
-    }
-
-
-    public void finalizarIf() {
-
-        Control control = controles.pop();
-
-        if (control.tieneElse) {
-            emitir(control.salida + ":\n");
-        } else {
-            emitir(control.prueba + ":\n");
+        if (!simbolo.esFuncion()) {
+            agregarError(linea, "'" + nombre + "' no es una funcion, es " + articulo(simbolo.getCategoria())
+                    + " de tipo " + nombreTipo(simbolo.getTipo()));
+            pila.hacerPush(RegistroSemantico.desconocido());
+            return;
         }
 
+        List<TipoDato> parametros = simbolo.getParametros();
+        boolean valida = true;
+
+        if (argumentos.size() != parametros.size()) {
+            agregarError(linea, "la funcion '" + nombre + "' espera " + parametros.size() + " parametro(s) y se le enviaron "
+                    + argumentos.size());
+            valida = false;
+        }
+
+        for (int i = 0; i < Math.min(argumentos.size(), parametros.size()); i++) {
+
+            RegistroSemantico argumento = argumentos.get(i);
+
+            if (argumento.esDesconocido()) {
+                valida = false;
+            } else if (!compatibles(parametros.get(i), argumento.getTipo())) {
+                agregarError(linea, "el parametro " + (i + 1) + " de la funcion '" + nombre + "' debe ser "
+                        + nombreTipo(parametros.get(i)) + " y se envio " + nombreTipo(argumento.getTipo()));
+                valida = false;
+            }
+
+        }
+
+        if (!valida) {
+            //Se sigue con el tipo de retorno para no causar errores en cascada
+            pila.hacerPush(RegistroSemantico.direccion(simbolo.getTipo(), null));
+            return;
+        }
+
+        generador.marcarLinea(linea);
+        pila.hacerPush(generador.llamar(simbolo, argumentos));
+
+    }
+
+    //Llamada usada como instruccion (sin usar su resultado)
+    public void descartarResultado() {
         pila.hacerPop();
     }
 
+    // ======================================================================
+    //  Instrucciones
+    // ======================================================================
 
-    public void iniciarWhile() {
+    //destino = expresion
+    public void emitirAsignacion(int linea) {
 
-        String prueba = nuevaEtiqueta() + "_WHILE";
-        String salida = nuevaEtiqueta() + "_EXIT";
-        RegistroSemantico registro = RegistroSemantico.registro("RS_WHILE", TipoDato.DESCONOCIDO, "");
-        
-        registro.setExitLabel(salida);
-        registro.setTestLabel(prueba);
+        RegistroSemantico valor = pila.hacerPop();
+        RegistroSemantico destino = pila.hacerPop();
 
+        if (destino.esDesconocido() || valor.esDesconocido() || !esModificable(destino, linea)) {
+            return;
+        }
+
+        if (!compatibles(destino.getTipo(), valor.getTipo())) {
+            agregarError(linea, "no se puede asignar un valor de tipo " + nombreTipo(valor.getTipo()) + " a '"
+                    + nombreDestino(destino) + "', que es de tipo " + nombreTipo(destino.getTipo()));
+            return;
+        }
+
+        generador.marcarLinea(linea);
+        generador.asignar(destino, valor);
+
+    }
+
+    //destino++   destino--
+    public void emitirIncremento(boolean incrementar, int linea) {
+
+        RegistroSemantico destino = pila.hacerPop();
+
+        if (destino.esDesconocido() || !esModificable(destino, linea)) {
+            return;
+        }
+
+        if (destino.getTipo() != TipoDato.ENTERO && destino.getTipo() != TipoDato.FLOTANTE) {
+            agregarError(linea, "el operador '" + (incrementar ? "++" : "--") + "' solo se puede usar con int o float y '"
+                    + nombreDestino(destino) + "' es de tipo " + nombreTipo(destino.getTipo()));
+            return;
+        }
+
+        generador.marcarLinea(linea);
+        generador.incrementar(destino, incrementar);
+
+    }
+
+    //print(expr1, ..., exprN)
+    public void emitirPrint(int cantidad, int linea) {
+
+        List<RegistroSemantico> valores = new ArrayList<>();
+
+        for (int i = 0; i < cantidad; i++) {
+            valores.add(0, pila.hacerPop());
+        }
+
+        boolean valido = true;
+
+        for (RegistroSemantico valor : valores) {
+
+            if (valor.esDesconocido()) {
+                valido = false;
+            } else if (valor.getTipo() == TipoDato.ARREGLO) {
+                agregarError(linea, "no se puede imprimir el arreglo completo '" + nombreDestino(valor)
+                        + "', hay que imprimir sus elementos (por ejemplo " + nombreDestino(valor) + "[0])");
+                valido = false;
+            } else if (valor.getTipo() == TipoDato.VOID) {
+                agregarError(linea, "no se puede imprimir el resultado de una funcion void");
+                valido = false;
+            }
+
+        }
+
+        if (valido) {
+            generador.marcarLinea(linea);
+            generador.imprimir(valores);
+        }
+
+    }
+
+    //read()   read(destino)
+    public void emitirRead(boolean conDestino, int linea) {
+
+        if (!conDestino) {
+            generador.marcarLinea(linea);
+            generador.leerLinea();
+            return;
+        }
+
+        RegistroSemantico destino = pila.hacerPop();
+
+        if (destino.esDesconocido() || !esModificable(destino, linea)) {
+            return;
+        }
+
+        generador.marcarLinea(linea);
+        generador.leer(destino);
+
+    }
+
+    // ======================================================================
+    //  If, while y for
+    // ======================================================================
+
+    //start_if: push RS_IF con sus etiquetas
+    public void startIf(int linea) {
+
+        RegistroSemantico registro = RegistroSemantico.registro("RS_IF", TipoDato.DESCONOCIDO, null);
+        registro.setTestLabel(generador.nuevaEtiqueta("SINO"));
+        registro.setExitLabel(generador.nuevaEtiqueta("FIN_IF"));
         pila.hacerPush(registro);
-        Control control = new Control("while", salida, prueba, prueba);
-
-        controles.push(control);
-        emitir(prueba + ":\n");
+        generador.marcarLinea(linea);
 
     }
 
-    public void testWhile(RegistroSemantico condicion) {
+    //test_if: pop de la condicion; si es falsa salta a la parte del else
+    public void testIF(int linea) {
 
-        Control control = controlActual("while");
+        RegistroSemantico condicion = pila.hacerPop();
+        RegistroSemantico registro = pila.buscar("RS_IF");
 
-        if (control != null) {
-
-            emitir(condicion.getCodigo() + "JZ " + obtenerFuente(condicion)  + ", " + control.salida + "\n");
-        
+        if (registro != null && validarCondicion(condicion, linea, "if")) {
+            generador.saltarSiFalso(condicion, registro.getTestLabel());
         }
+
     }
 
+    //start_else: al terminar el bloque del if se salta al final; aqui empieza el else
+    public void startElse() {
 
-    public void finalizarWhile() {
+        RegistroSemantico registro = pila.buscar("RS_IF");
 
-        Control control = controles.pop();
+        if (registro != null) {
+            registro.setTieneElse(true);
+            generador.saltar(registro.getExitLabel());
+            generador.ponerEtiqueta(registro.getTestLabel());
+        }
 
-        emitir("JMP " + control.prueba + "\n" + control.salida + ":\n");
-
-        pila.hacerPop();
     }
 
+    //end_if: pop RS_IF y se pone la etiqueta del final
+    public void endIF() {
 
-    public void iniciarFor() {
+        RegistroSemantico registro = pila.hacerPopHasta("RS_IF");
 
-        String salida = nuevaEtiqueta() + "_EXIT";
-        String prueba = nuevaEtiqueta() + "_TEST";
-        String actualizar = nuevaEtiqueta() + "_UPDATE";
-        RegistroSemantico registro = RegistroSemantico.registro("RS_FOR", TipoDato.DESCONOCIDO, "");
-        
-        registro.setExitLabel(salida);
-        registro.setTestLabel(prueba);
-        registro.setLabelActualizado(actualizar);
+        if (registro != null) {
+            generador.ponerEtiqueta(registro.tieneElse() ? registro.getExitLabel() : registro.getTestLabel());
+        }
 
+    }
+
+    //start_while: push RS_WHILE y se pone la etiqueta donde se evalua la condicion
+    public void startWhile(int linea) {
+
+        RegistroSemantico registro = RegistroSemantico.registro("RS_WHILE", TipoDato.DESCONOCIDO, null);
+        registro.setTestLabel(generador.nuevaEtiqueta("WHILE"));
+        registro.setExitLabel(generador.nuevaEtiqueta("FIN_WHILE"));
         pila.hacerPush(registro);
-        controles.push(new Control("for", salida, prueba, actualizar));
+
+        generador.marcarLinea(linea);
+        generador.ponerEtiqueta(registro.getTestLabel());
 
     }
 
+    //test_while: pop de la condicion; si es falsa sale del ciclo
+    public void testWhile(int linea) {
 
-    public void exp1For() {
+        RegistroSemantico condicion = pila.hacerPop();
+        RegistroSemantico registro = pila.buscar("RS_WHILE");
 
-        Control control = controlActual("for");
-
-        if (control != null) {
-            emitir(control.prueba + ":\n");
+        if (registro != null && validarCondicion(condicion, linea, "while")) {
+            generador.saltarSiFalso(condicion, registro.getExitLabel());
         }
+
     }
 
-    public void exp2For(RegistroSemantico condicion) {
+    //end_while: pop RS_WHILE, se regresa a evaluar la condicion
+    public void endWhile() {
 
-        Control control = controlActual("for");
+        RegistroSemantico registro = pila.hacerPopHasta("RS_WHILE");
 
-        if (control != null) {
-            emitir(condicion.getCodigo() + "JZ " + obtenerFuente(condicion) + ", " + control.salida + "\n");
-            capturandoActualizacion = true;
+        if (registro != null) {
+            generador.saltar(registro.getTestLabel());
+            generador.ponerEtiqueta(registro.getExitLabel());
         }
+
     }
 
+    //start_for: push RS_FOR. El for tiene su propio ambito para la variable que declara
+    public void startFor(int linea) {
 
-    public void exp3For() {
+        tabla.entrarAlcance(nombreAmbitoLocal());
 
-        Control control = controlActual("for");
+        RegistroSemantico registro = RegistroSemantico.registro("RS_FOR", TipoDato.DESCONOCIDO, null);
+        registro.setTestLabel(generador.nuevaEtiqueta("FOR"));
+        registro.setLabelActualizado(generador.nuevaEtiqueta("ACT_FOR"));
+        registro.setExitLabel(generador.nuevaEtiqueta("FIN_FOR"));
+        pila.hacerPush(registro);
+        generador.marcarLinea(linea);
 
-        if (control != null) {
-            control.codigoActualizacion = codigoCapturado.toString();
-            codigoCapturado = new StringBuilder();
-            capturandoActualizacion = false;
+    }
+
+    //Despues de la inicializacion: etiqueta donde se evalua la condicion
+    public void Exp1() {
+
+        RegistroSemantico registro = pila.buscar("RS_FOR");
+
+        if (registro != null) {
+            generador.ponerEtiqueta(registro.getTestLabel());
         }
-    }
-
-    public void finalizarFor() {
-
-        Control control = controles.pop();
-        //cambiar nombre de emitir?
-        emitir(control.actualizar + ":\n" + control.codigoActualizacion + "JMP " + control.prueba + "\n" + control.salida + ":\n");
-        pila.hacerPop();
 
     }
 
+    //Despues de la condicion: si es falsa sale. La actualizacion se escribe antes
+    //del cuerpo pero se ejecuta despues, por eso su codigo se guarda aparte
+    public void Exp2(int linea) {
 
-    private StringBuilder codigoCapturado = new StringBuilder();
+        RegistroSemantico condicion = pila.hacerPop();
+        RegistroSemantico registro = pila.buscar("RS_FOR");
 
-    //Explicacion breve de la funcion
+        if (registro == null) {
+            return;
+        }
+
+        if (validarCondicion(condicion, linea, "for")) {
+            generador.saltarSiFalso(condicion, registro.getExitLabel());
+        }
+
+        generador.iniciarCaptura();
+        registro.setCapturando(true);
+
+    }
+
+    //Despues de la actualizacion: se guarda su codigo en el RS_FOR
+    public void Exp3() {
+
+        RegistroSemantico registro = pila.buscar("RS_FOR");
+
+        if (registro != null && registro.estaCapturando()) {
+            registro.setCodigoActualizacion(generador.terminarCaptura());
+            registro.setCapturando(false);
+        }
+
+    }
+
+    //end_for: pop RS_FOR; actualizacion, regreso a la condicion y etiqueta de salida
+    public void endFOR() {
+
+        RegistroSemantico registro = pila.hacerPopHasta("RS_FOR");
+
+        if (registro != null) {
+
+            if (registro.estaCapturando()) {
+                registro.setCodigoActualizacion(generador.terminarCaptura());
+                registro.setCapturando(false);
+            }
+
+            generador.ponerEtiqueta(registro.getLabelActualizado());
+            generador.emitirTexto(registro.getCodigoActualizacion());
+            generador.saltar(registro.getTestLabel());
+            generador.ponerEtiqueta(registro.getExitLabel());
+
+        }
+
+        tabla.salirAlcance();
+
+    }
+
+    //break y continue: se busca en la pila el ciclo mas cercano
     public void validarBreakContinue(boolean continuar, int linea) {
 
-        for (Control control : controles) {
+        RegistroSemantico ciclo = pila.buscar("RS_WHILE", "RS_FOR");
 
-            if ("while".equals(control.clase) || "for".equals(control.clase)) {
+        if (ciclo == null) {
+            agregarError(linea, "'" + (continuar ? "continue" : "break")
+                    + "' solo se puede usar dentro de un ciclo (while o for)");
+            return;
+        }
 
-                if (continuar) {
-                    emitir("JMP " + ("for".equals(control.clase) ? control.actualizar : control.prueba) + "\n");
-                } else {
-                    emitir("JMP " + control.salida + "\n");
-                }
+        generador.marcarLinea(linea);
 
+        if (!continuar) {
+            generador.saltar(ciclo.getExitLabel());
+        } else if ("RS_FOR".equals(ciclo.getClase())) {
+            generador.saltar(ciclo.getLabelActualizado());
+        } else {
+            generador.saltar(ciclo.getTestLabel());
+        }
+
+    }
+
+    private boolean validarCondicion(RegistroSemantico condicion, int linea, String estructura) {
+
+        if (condicion.esDesconocido()) {
+            return false;
+        }
+
+        if (condicion.getTipo() != TipoDato.BOOLEANO) {
+            agregarError(linea, "la condicion del " + estructura + " debe ser de tipo bool y es de tipo "
+                    + nombreTipo(condicion.getTipo()));
+            return false;
+        }
+
+        return true;
+
+    }
+
+    // ======================================================================
+    //  Resultados
+    // ======================================================================
+
+    public void agregarError(int linea, String mensaje) {
+
+        for (ErrorSemantico error : errores) {
+            if (error.linea == linea && error.mensaje.equals(mensaje)) {
                 return;
             }
         }
 
-        agregarError(linea, (continuar ? "continue" : "break") + " solo se permite dentro de un ciclo");
+        errores.add(new ErrorSemantico(linea, mensaje));
+
     }
 
-    public void recuerdaTipo(TipoDato tipo) {
-        pila.hacerPush(RegistroSemantico.registro("RS_Tipo", tipo, ""));
-    }
-
-    public void recuerdaId(String nombre) {
-        pila.hacerPush(RegistroSemantico.registro("RS_ID", TipoDato.DESCONOCIDO, nombre));
-    }
-
-    //Cambiar nombre
-    public void empilar(RegistroSemantico registro) {
-        pila.hacerPush(registro);
-    }
-
-    public void agregarError(int linea, String mensaje) {
-        errores.add("Linea " + linea + ": " + mensaje);
-    }
-
+    //Errores ordenados por linea
     public List<String> getErrores() {
-        return new ArrayList<>(errores);
-    }
 
-    //Explicacion breve de la funcion
-    public String getCodigoGenerado() {
-
-        StringBuilder datos = new StringBuilder(codigoGlobal);
-        String codigo = codigoInicializacionGlobal.toString() + codigoPrincipal;
-
-        java.util.regex.Matcher encontrados = java.util.regex.Pattern.compile("__T[0-9]+").matcher(codigo);
-        java.util.Set<String> temporalesUsados = new java.util.LinkedHashSet<>();
-
-        while (encontrados.find()) {
-            temporalesUsados.add(encontrados.group());
-        }
-
-        for (String temporal : temporalesUsados) {
-            datos.append(temporal).append(": .WORD 0\n");
-        }
-
-        return ".DATA\n" + datos + ".CODE\nMAIN:\n" + codigoInicializacionGlobal + codigoPrincipal + "HALT\n";
-
-    }
-
-    //Explicacion breve de la funcion
-    public String getTablaSimbolosTexto() {
-        
-        StringBuilder texto = new StringBuilder("Nombre | Tipo | Categoria | Ambito\n");
-
-        for (Simbolo simbolo : tabla.getSimbolos()) {
-
-            texto.append(simbolo.getNombre()).append(" | ") .append(nombreTipo(simbolo.getTipo()))
-            .append(" | ").append(simbolo.getCategoria()).append(" | ").append(simbolo.getAmbito());
-
-            if ("funcion".equals(simbolo.getCategoria())) {
-                texto.append(" (").append(String.join(", ", tiposParametros(simbolo))).append(")");
-            }
-
-            texto.append('\n');
-        }
-
-        return texto.toString();
-    }
-
-    //Explicacion breve de la funcion
-    private static List<String> tiposParametros(Simbolo simbolo) {
-
-        List<String> tipos = new ArrayList<>();
-
-        for (TipoDato tipo : simbolo.getParametros()) {
-            tipos.add(nombreTipo(tipo));
-        }
-
-        return tipos;
-
-    }
-
-    //Explicacion breve de la funcion
-    private void emitir(String codigo) {
-
-        if (!enPrincipal) {
-            return;
-        }
-
-        if (capturandoActualizacion) {
-            codigoCapturado.append(codigo);
-        } else {
-            codigoPrincipal.append(codigo);
-        }
-
-    }
-
-
-    //Explicacion breve de la funcion
-    private Control controlActual(String tipo) {
-
-        for (Control control : controles) {
-
-            if (tipo.equals(control.clase)) {
-                return control;
-            }
-        }
-
-        return null;
-    }
-
-    //Explicacion breve de la funcion
-    private String nuevoTemporal() {
-        return "__T" + (++siguienteTemporal);
-    }
-
-    private String nuevaEtiqueta() {
-        return "L" + (++siguienteEtiqueta);
-    }
-
-    //Explicacion breve de la funcion
-    private static String obtenerFuente(RegistroSemantico registro) {
-
-        if (!registro.esConocido()) {
-            return registro.getDireccion();
-        }
-
-        if (registro.getTipo() == TipoDato.CADENA) {
-            return "\"" + registro.getValor() + "\"";
-        }
-
-        return String.valueOf(registro.getValor());
-    }
-
-    //Explicacion breve de la funcion
-    private static List<String> fuentes(List<RegistroSemantico> registros) {
-
+        List<ErrorSemantico> ordenados = new ArrayList<>(errores);
+        ordenados.sort((a, b) -> Integer.compare(a.linea, b.linea));
         List<String> resultado = new ArrayList<>();
 
-        for (RegistroSemantico registro : registros) {
-            resultado.add(obtenerFuente(registro));
+        for (ErrorSemantico error : ordenados) {
+            resultado.add("Linea " + error.linea + ": " + error.mensaje);
         }
 
         return resultado;
 
     }
 
-    //Explicacion breve de la funcion
-    private static String directiva(TipoDato tipo) {
+    public String getCodigoGenerado(String nombrePrograma, String nombreArchivo) {
+        return generador.generar(nombrePrograma, nombreArchivo);
+    }
 
-        switch (tipo) {
-            case FLOTANTE: return "REAL";
-            case CADENA: return "BYTE";
-            default: return "WORD";
+    //Contenido de la tabla de simbolos en columnas
+    public String getTablaSimbolosTexto() {
+
+        List<String[]> filas = new ArrayList<>();
+        filas.add(new String[] {"Nombre", "Categoria", "Tipo", "Ambito", "Linea", "Detalle"});
+
+        for (Simbolo simbolo : tabla.getSimbolos()) {
+
+            String tipo = nombreTipo(simbolo.getTipo());
+            String detalle = "";
+
+            if (simbolo.esFuncion()) {
+
+                List<String> parametros = new ArrayList<>();
+
+                for (TipoDato parametro : simbolo.getParametros()) {
+                    parametros.add(nombreTipo(parametro));
+                }
+
+                detalle = "parametros: (" + String.join(", ", parametros) + ")";
+
+            } else if (simbolo.esArreglo()) {
+                tipo = "array[" + nombreTipo(simbolo.getTipoElemento()) + ", " + simbolo.getTamano() + "]";
+            } else if (simbolo.esConstante() && simbolo.getValor() != null) {
+                detalle = "valor = " + formatoValor(simbolo.getValor());
+            }
+
+            filas.add(new String[] {simbolo.getNombre(), simbolo.getCategoria(), tipo, simbolo.getAmbito(),
+                String.valueOf(simbolo.getLinea()), detalle});
+
         }
 
-    }
+        int[] anchos = new int[6];
 
-    //Explicacion breve de la funcion
-    private static String opcode(String operador) {
-
-        switch (operador) {
-            case "+": return "ADD";
-            case "-": return "SUB";
-            case "*": return "MUL";
-            case "/": return "DIV";
-            case "%": return "MOD";
-            case "==": return "CMPEQ";
-            case "!=": return "CMPNE";
-            case "<": return "CMPLT";
-            case ">": return "CMPGT";
-            case "<=": return "CMPLE";
-            case ">=": return "CMPGE";
-            case "and": return "AND";
-            case "or": return "OR";
-            default: return operador.toUpperCase();
+        for (String[] fila : filas) {
+            for (int i = 0; i < fila.length; i++) {
+                anchos[i] = Math.max(anchos[i], fila[i].length());
+            }
         }
 
-    }
+        StringBuilder texto = new StringBuilder();
 
-    //Explicacion breve de la funcion
-    private static boolean tiposNumericos(TipoDato izquierdo, TipoDato derecho) {
+        for (int f = 0; f < filas.size(); f++) {
 
-        return (izquierdo == TipoDato.ENTERO || izquierdo == TipoDato.FLOTANTE) && 
-        (derecho == TipoDato.ENTERO || derecho == TipoDato.FLOTANTE);
+            StringBuilder linea = new StringBuilder();
 
-    }
+            for (int i = 0; i < 6; i++) {
+                linea.append(String.format("%-" + (anchos[i] + 3) + "s", filas.get(f)[i]));
+            }
 
-    //Explicacion breve de la funcion
-    private static boolean tiposCompatibles(TipoDato esperado, TipoDato actual) {
+            texto.append(linea.toString().replaceAll("\\s+$", "")).append('\n');
 
-        return esperado == actual || (esperado == TipoDato.FLOTANTE && actual == TipoDato.ENTERO);
+            if (f == 0) {
 
-    }
+                StringBuilder separador = new StringBuilder();
 
-    //Explicacion breve de la funcion
-    private static Object calcular(Object izquierdo, Object derecho, String operador) {
+                for (int i = 0; i < 6; i++) {
+                    separador.append(repetir('-', anchos[i])).append("   ");
+                }
 
-        if (izquierdo instanceof Number && derecho instanceof Number) {
+                texto.append(separador.toString().trim()).append('\n');
 
-            double a = ((Number) izquierdo).doubleValue();
-            double b = ((Number) derecho).doubleValue();
-            boolean flotante = izquierdo instanceof Double || derecho instanceof Double;
-
-            switch (operador) {
-                case "+": return numero(a + b, flotante);
-                case "-": return numero(a - b, flotante);
-                case "*": return numero(a * b, flotante);
-                case "/":
-                    if (b == 0) throw new ArithmeticException();
-                    return flotante ? a / b : (long) a / (long) b;
-                case "%":
-                    if (b == 0) throw new ArithmeticException();
-                    return flotante ? a % b : (long) a % (long) b;
-                case "==": return a == b;
-                case "!=": return a != b;
-                case "<": return a < b;
-                case ">": return a > b;
-                case "<=": return a <= b;
-                case ">=": return a >= b;
             }
 
         }
+
+        if (filas.size() == 1) {
+            texto.append("(la tabla de simbolos esta vacia)\n");
+        }
+
+        return texto.toString();
+
+    }
+
+    // ======================================================================
+    //  Utilidades
+    // ======================================================================
+
+    private Simbolo buscarVariable(String nombre, int linea) {
+
+        if (!esNombreValido(nombre)) {
+            return null; //identificador mal formado: ya se reporto como error lexico
+        }
+
+        Simbolo simbolo = tabla.buscar(nombre);
+
+        if (simbolo == null) {
+
+            if (noDeclaradosReportados.add(nombre)) {
+                agregarError(linea, "la variable '" + nombre + "' no ha sido declarada");
+            }
+
+            return null;
+
+        }
+
+        if (simbolo.esFuncion()) {
+            agregarError(linea, "'" + nombre + "' es una funcion; para usarla hay que llamarla: " + nombre + "(...)");
+            return null;
+        }
+
+        return simbolo;
+
+    }
+
+    private static RegistroSemantico variable(Simbolo simbolo) {
+
+        RegistroSemantico registro = RegistroSemantico.direccion(simbolo.getTipo(), simbolo.getEtiqueta());
+        registro.setSimbolo(simbolo);
+        return registro;
+
+    }
+
+    //Revisa que el destino de una asignacion, ++, -- o read se pueda modificar
+    private boolean esModificable(RegistroSemantico destino, int linea) {
+
+        Simbolo simbolo = destino.getSimbolo();
+
+        if (simbolo == null) {
+            agregarError(linea, "solo se le puede asignar un valor a una variable");
+            return false;
+        }
+
+        if (simbolo.esConstante()) {
+            agregarError(linea, "no se puede modificar la constante '" + simbolo.getNombre() + "'");
+            return false;
+        }
+
+        if (simbolo.esArreglo() && destino.getIndice() == null) {
+            agregarError(linea, "no se puede asignar el arreglo completo '" + simbolo.getNombre()
+                    + "', hay que asignar sus elementos (por ejemplo " + simbolo.getNombre() + "[0])");
+            return false;
+        }
+
+        if (destino.getIndice() != null && destino.getIndice().esDesconocido()) {
+            return false;
+        }
+
+        return true;
+
+    }
+
+    private static String nombreDestino(RegistroSemantico registro) {
+
+        Simbolo simbolo = registro.getSimbolo();
+
+        if (simbolo == null) {
+            return "?";
+        }
+
+        return registro.getIndice() != null ? simbolo.getNombre() + "[...]" : simbolo.getNombre();
+
+    }
+
+    //Se puede guardar un valor 'actual' en algo de tipo 'esperado'? (un int se puede guardar en un float)
+    private static boolean compatibles(TipoDato esperado, TipoDato actual) {
+        return (esperado == actual && esperado != TipoDato.ARREGLO && esperado != TipoDato.VOID)
+                || (esperado == TipoDato.FLOTANTE && actual == TipoDato.ENTERO);
+    }
+
+    private static boolean tiposNumericos(TipoDato izquierdo, TipoDato derecho) {
+        return (izquierdo == TipoDato.ENTERO || izquierdo == TipoDato.FLOTANTE)
+                && (derecho == TipoDato.ENTERO || derecho == TipoDato.FLOTANTE);
+    }
+
+    private static boolean esNombreValido(String nombre) {
+        return nombre != null && nombre.matches("[a-zA-Z][a-zA-Z0-9]*");
+    }
+
+    private static boolean esCero(Object valor) {
+        return valor instanceof Number && ((Number) valor).doubleValue() == 0;
+    }
+
+    private static Object convertir(TipoDato tipo, Object valor) {
+
+        if (tipo == TipoDato.FLOTANTE && valor instanceof Number) {
+            return ((Number) valor).doubleValue();
+        }
+
+        return valor;
+
+    }
+
+    //Calcula en compilacion el resultado de una operacion entre dos constantes
+    private static Object calcular(Object izquierdo, Object derecho, String operador, TipoDato tipo) {
 
         if (izquierdo instanceof Boolean && derecho instanceof Boolean) {
 
@@ -944,46 +1292,89 @@ public class GestorSemantico {
                 case "and": return a && b;
                 case "or": return a || b;
                 case "==": return a == b;
-                case "!=": return a != b;
+                default: return a != b;
             }
+
         }
-
-        if ("==".equals(operador)) 
-            return izquierdo.equals(derecho);
-
-        if ("!=".equals(operador)) 
-            return !izquierdo.equals(derecho);
 
         if (izquierdo instanceof String && derecho instanceof String) {
+            boolean iguales = izquierdo.equals(derecho);
+            return "==".equals(operador) ? iguales : !iguales;
+        }
 
-            int comparacion = ((String) izquierdo).compareTo((String) derecho);
+        boolean flotante = izquierdo instanceof Double || derecho instanceof Double;
+
+        if (flotante) {
+
+            double a = ((Number) izquierdo).doubleValue();
+            double b = ((Number) derecho).doubleValue();
 
             switch (operador) {
-                case "<": return comparacion < 0;
-                case ">": return comparacion > 0;
-                case "<=": return comparacion <= 0;
-                case ">=": return comparacion >= 0;
+                case "+": return a + b;
+                case "-": return a - b;
+                case "*": return a * b;
+                case "/": return a / b;
+                case "%": return a % b;
+                case "==": return a == b;
+                case "!=": return a != b;
+                case "<": return a < b;
+                case ">": return a > b;
+                case "<=": return a <= b;
+                default: return a >= b;
             }
 
         }
 
-        return izquierdo.toString() + operador + derecho.toString();
+        long a = ((Number) izquierdo).longValue();
+        long b = ((Number) derecho).longValue();
 
-    }
-
-    //Explicacion breve de la funcion
-    private static Number numero(double valor, boolean flotante) {
-
-        if (flotante) {
-            return Double.valueOf(valor);
+        //Los int son de 16 bits en el 8086: el resultado se ajusta igual que en ejecucion
+        switch (operador) {
+            case "+": return GeneradorCodigo.int16(a + b);
+            case "-": return GeneradorCodigo.int16(a - b);
+            case "*": return GeneradorCodigo.int16(a * b);
+            case "/": return GeneradorCodigo.int16(a / b);
+            case "%": return GeneradorCodigo.int16(a % b);
+            case "==": return a == b;
+            case "!=": return a != b;
+            case "<": return a < b;
+            case ">": return a > b;
+            case "<=": return a <= b;
+            default: return a >= b;
         }
 
-        return Long.valueOf((long) valor);
     }
 
-    //Explicacion breve de la funcion
+    private static String formatoValor(Object valor) {
+        return valor instanceof String ? "\"" + valor + "\"" : String.valueOf(valor);
+    }
+
+    private static String articulo(String categoria) {
+
+        switch (categoria) {
+            case "variable": return "una variable";
+            case "constante": return "una constante";
+            case "arreglo": return "un arreglo";
+            case "parametro": return "un parametro";
+            default: return categoria;
+        }
+
+    }
+
+    private static String repetir(char caracter, int cantidad) {
+
+        StringBuilder texto = new StringBuilder();
+
+        for (int i = 0; i < cantidad; i++) {
+            texto.append(caracter);
+        }
+
+        return texto.toString();
+
+    }
+
     public static String nombreTipo(TipoDato tipo) {
-        
+
         switch (tipo) {
             case ENTERO: return "int";
             case FLOTANTE: return "float";
@@ -993,6 +1384,7 @@ public class GestorSemantico {
             case VOID: return "void";
             default: return "desconocido";
         }
-        
+
     }
+
 }
