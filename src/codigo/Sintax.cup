@@ -15,8 +15,9 @@ parser code
     private Symbol anteAnterior;
     private List<ErrorSintactico> errores = new ArrayList<>();
 
-    private GestorSemantico gestorsemantico = new GestorSemantico();
+    private GestorSemantico gestorSemantico = new GestorSemantico();
     private String nombreFuncionActual;
+    private String nombreParametrosFuncion;
     private String nombreParametros;
     private String nombrePrograma;
 
@@ -111,14 +112,14 @@ parser code
 
     public List<String> getErroresSemanticos(){
 
-        List<String> resultado = new ArrayList<>(gestorsemantico.getErrores());
+        List<String> resultado = new ArrayList<>(gestorSemantico.getErrores());
 
         resultado.sort((a, b) -> {
 
             try{
 
-                int lineaA = Integer.parseInt(a.sybstring(6, a.indexOf(':')));
-                int lineaB = Integer.parseInt(b.sybstring(6, b.indexOf(':')));
+                int lineaA = Integer.parseInt(a.substring(6, a.indexOf(':')));
+                int lineaB = Integer.parseInt(b.substring(6, b.indexOf(':')));
                 return Integer.compare(lineaA, lineaB);
 
             } catch (Exception e) {
@@ -203,7 +204,7 @@ parser code
     public RegistroSemantico resolverDestino(Object nombre, int linea) {
 
         RegistroSemantico registro = gestorSemantico.recuerdaVariable(String.valueOf(nombre), linea);
-        gestorSemantico.getPila().desapilar();
+        gestorSemantico.getPila().hacerPop();
 
         return registro;
 
@@ -231,10 +232,10 @@ parser code
 
         gestorSemantico.empilar(izquierdo);
         gestorSemantico.empilar(derecho);
-        derecho = gestorSemantico.getPila().desapilar();
-        izquierdo = gestorSemantico.getPila().desapilar();
+        derecho = gestorSemantico.getPila().hacerPop();
+        izquierdo = gestorSemantico.getPila().hacerPop();
         gestorSemantico.recuerdaOperador(operador);
-        gestorSemantico.getPila().desapilar();
+        gestorSemantico.getPila().hacerPop();
 
         return gestorSemantico.evalBinary(izquierdo, derecho, operador, linea);
 
@@ -244,7 +245,7 @@ parser code
 
         RegistroSemantico registro = gestorSemantico.constante(tipo, String.valueOf(lexema));
         gestorSemantico.empilar(registro);
-        return gestorSemantico.getPila().desapilar();
+        return gestorSemantico.getPila().hacerPop();
 
     }
 
@@ -288,7 +289,7 @@ parser code
         gestorSemantico.exp1For(); 
     }
 
-    public voidExp2(RegistroSemantico condicion) { 
+    public void Exp2(RegistroSemantico condicion) { 
         gestorSemantico.exp2For(condicion); 
     }
 
@@ -476,10 +477,9 @@ Resta, Doble_Igual, Igual, Mayor_Igual,  Mayor, Menor_Igual, Menor, Diferente, M
 
 terminal MENOS_UNARIO;
 
-non terminal PROGRAMA, DECLARACIONES_GLOBALES, DECLARACION, TIPO, TAMANO_ARREGLO, FUNCIONES, FUNCION,
- TIPO_RETORNO, PARAMETROS, LISTA_PARAMETROS, PARAMETRO, BLOQUE_MAIN, BLOQUE, INSTRUCCIONES, INSTRUCCION,
- PUNTO_COMA, DESTINO, ASIGNACION, INCREMENTO, LLAMADA, ARGUMENTOS, LISTA_EXPRESIONES, ESTRUCTURA_IF,
- PARTE_ELSE, ESTRUCTURA_WHILE, ESTRUCTURA_FOR, INICIALIZACION_FOR, ACTUALIZACION_FOR, CONDICION;
+non terminal PROGRAMA, DECLARACIONES_GLOBALES, DECLARACION, TAMANO_ARREGLO, FUNCIONES, FUNCION,
+ BLOQUE_MAIN, BLOQUE, INSTRUCCIONES, INSTRUCCION, PUNTO_COMA, ASIGNACION, INCREMENTO, ESTRUCTURA_IF,
+ PARTE_ELSE, ESTRUCTURA_WHILE, ESTRUCTURA_FOR, INICIALIZACION_FOR, ACTUALIZACION_FOR, APERTURA_PARAMETROS, APERTURA_BLOQUE;
 
 non terminal TipoDato TIPO, TIPO_RETORNO;
 non terminal RegistroSemantico DESTINO, EXPRESION, VALOR, LLAMADA, CONDICION, PROTOTIPO_FUNCION, CONDICION_FOR, PARAMETRO;
@@ -538,7 +538,7 @@ FUNCION ::= PROTOTIPO_FUNCION Parentesis_B Dos_Puntos TIPO_RETORNO:t
     | Function error BLOQUE
 ;
 
-PROTOTIPO_FUNCION ::= Function Identificador:id APERTURA_PARAMETROS PARAMETROS:params
+PROTOTIPO_FUNCION ::= Function Identificador:id {: parser.nombreParametrosFuncion = String.valueOf(id); :} APERTURA_PARAMETROS PARAMETROS:params
     {: parser.iniciarFuncion(id, idleft, params); 
     RESULT = new RegistroSemantico(TipoDato.DESCONOCIDO, String.valueOf(id)); :}
 ;
